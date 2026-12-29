@@ -67,9 +67,10 @@ window.Ideas = app => {
 
   /* ---------- El equipo trabajando ---------- */
   const vivos = new Map(); // idea → lo que está haciendo ahora cada agente en esta pestaña
-  const muestra = CFG.muestra && window.claude?.use ? window.claude.use('sample').catch(() => null) : null; // solo en la vista previa
+  const muestra = () => { try { return Promise.resolve(window.claude?.use?.('sample')).catch(() => null); } catch { return Promise.resolve(null); } }; // solo en la vista previa
+  if (CFG.muestra) muestra(); // se pide ya para que esté listo al tocar el botón
   async function motor() {
-    if (CFG.muestra) { const s = await muestra; return s ? o => A.pedirMuestra(s, o) : null; }
+    if (CFG.muestra) { const s = await muestra(); return s ? o => A.pedirMuestra(s, o) : null; }
     const ia = S.ia;
     return ia?.clave ? o => A.pedirApi({ clave: ia.clave, calidad: ia.calidad, base: CFG.claude }, o) : null;
   }

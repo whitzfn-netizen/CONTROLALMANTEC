@@ -124,7 +124,7 @@ const limpiaFuentes = a => { const v = new Set(); return (Array.isArray(a) ? a :
 function limpiaReparto(d, fijas = {}) {
   const tareas = {};
   for (const k of RK) { const e = d?.equipo?.[k]; tareas[k] = { titulo: txt(e?.titulo, 60) || RAMAS[k].titulo, tarea: fijas[k] || txt(e?.tarea, 400) || RAMAS[k].tarea, ...(fijas[k] ? { fijada: 1 } : {}) }; }
-  return { experto: txt(d?.experto, 80) || 'Agente experto', tareas };
+  return { experto: txt(d?.experto, 80) || '', tareas };
 }
 function limpiaInforme(t) {
   const todo = String(t || ''), m = [...todo.matchAll(/<informe>([\s\S]*?)(?:<\/informe>|$)/gi)].at(-1);
