@@ -4,7 +4,8 @@ Panel privado para llevar las reparaciones y la compraventa de móviles de Alman
 
 - Web: https://whitzfn-netizen.github.io/CONTROLALMANTEC/
 - Datos: un archivo cifrado (`datos.json`) en la rama `datos` de este repositorio. Sin la clave del negocio no se puede leer.
-- Sin servidores ni dependencias: `index.html`, `tema.css` (diseño), `app.js`, `calc.js`, `config.js` y `fuentes/` (letra Archivo, licencia libre OFL).
+- Sin servidores: `index.html`, `tema.css` (diseño), `app.js`, `calc.js`, `config.js` y `fuentes/` (letra Archivo, licencia libre OFL).
+- Diversificación: `ideas.js` (ideas, esquema y pantallas) y `agentes.js` (encargos y llamadas a Claude). `claude-sdk.js` es el SDK oficial de Anthropic para JavaScript 1.25.0 empaquetado en un archivo; solo se carga cuando se usa la API. Licencias en `licencias/`.
 - Al publicar un cambio hay que subir el número `?v=` de los archivos en `index.html`, para que ningún navegador mezcle versiones.
 
 Puesta en marcha, token, importación y copias de seguridad: ver [GUIA.md](GUIA.md).
