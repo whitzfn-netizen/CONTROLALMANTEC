@@ -74,6 +74,7 @@ Con **Cambiar** eliges la meta: igualar el mes anterior (cambia sola cada mes), 
 - **Resumen mensual:** los doce meses del año. Toca uno para verlo en detalle.
 - **Total general:** cómo ha crecido el beneficio desde el principio, el próximo hito y tus récords.
 - **Diversificación:** qué idea merece más la pena, según la nota del experto. Dentro de cada idea, su nota, el dinero y lo que toca ahora.
+- **Hacienda:** los próximos doce meses con cada fecha en la que hay que presentar algo. Toca una para ver qué es.
 
 ## Diario
 
@@ -95,6 +96,20 @@ Hay dos formas de que trabajen:
 - **Solos, desde la app:** hace falta una clave de la API de Claude, que se paga por uso. Se pone en **Datos → Agentes de IA y su gasto**, donde están los pasos. Se guarda cifrada con el resto de datos, no sale en las copias de seguridad y puede usarla quien tenga la clave del negocio. Ahí eliges la calidad, ves lo gastado en el mes y pones un tope de aviso.
 
 Si se corta a mitad, **Continuar** sigue donde se quedó. Mientras trabajan hay que dejar la página abierta. Los informes los escribe una IA y puede equivocarse: comprueba en sus fuentes lo importante antes de gastar dinero o firmar nada. Con la clave, lo que escribes en la idea se manda a Anthropic, la empresa de Claude; nunca se mandan tus reparaciones, móviles, clientes ni cuentas.
+
+## Hacienda: qué hay que meter y cuándo presentarlo
+
+Empieza por **Cómo estás dado de alta**. Son unas pocas preguntas y casi todas tienen «No lo sé». Con eso salen solo los modelos que te tocan.
+
+- **Lo que toca:** la próxima fecha, lo que hay que presentar ese día, lo que falta por meter del trimestre y cuánto conviene apartar.
+- **Facturas y gastos:** todo lo que paga la tienda. **Repetir** apunta la misma con la fecha del mes siguiente. Abajo, a quién le compraste cada móvil: de eso depende el IVA. **Todo el trimestre para la gestoría** descarga un archivo que se abre en Excel.
+- **Calendario:** el año entero. **Avisos para el móvil** descarga las fechas para tu calendario, con aviso 7 días y 1 día antes.
+- **Qué meter en cada modelo:** qué necesita cada uno, con tus cifras ya puestas y el enlace a la web de Hacienda.
+- **Guía y dudas:** los papeles que hay que tener, lo que cambia en 2027 y las preguntas para tu gestor.
+
+Cuando presentes un modelo, pulsa **Marcar presentado** y pon lo que salió en el justificante. Si uno no va contigo, **No me toca**.
+
+Las cifras son una **estimación**: cuentan con que los precios que pones llevan el IVA dentro y con lo que hay apuntado. La cifra buena es la de tu gestoría. Las fechas de 2027 son las del calendario oficial de Hacienda. Las de los años siguientes son previstas hasta que lo publique, y las reglas pueden cambiar.
 
 ## Límites que conviene saber
 
