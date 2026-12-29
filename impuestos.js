@@ -142,6 +142,45 @@
     seguros: { n: 'Seguros', sinIva: 1 }, banco: { n: 'Banco y datáfono', sinIva: 1 }, publicidad: { n: 'Publicidad y web', comun: 1 }, otros: { n: 'Otros gastos', comun: 1 },
   };
   const TIPO = { normal: 'Con IVA', recargo: 'Con IVA y recargo', isp: 'Sin IVA, inversión del sujeto pasivo', ue: 'Sin IVA, de otro país de la UE', sin: 'No lleva IVA' };
+  /* ---------- Posibles rellenos ----------
+     Gastos normales de una tienda como esta que se suelen olvidar. Solo valen si se han pagado de verdad y hay factura a nombre
+     del titular. Comprobado con el Manual de Renta 2025 y las páginas de IVA de la Agencia Tributaria (30-12-2026).
+     cuenta = [parte del IVA que se resta, parte que baja la Renta]; si no está, cuenta entero. auto = solo si es autónomo. */
+  const RELLENOS = [
+    { k: 'embalaje', g: 1, n: 'Bolsas, cajas y embalajes', c: 'otros', d: 'Bolsas de la tienda, sobres con burbujas, cinta, etiquetas y papel de tiques.' },
+    { k: 'taller', g: 1, n: 'Consumibles del taller', c: 'herramientas', d: 'Alcohol, adhesivos, estaño, flux, guantes, paños y puntas de destornillador.' },
+    { k: 'herramienta', g: 1, n: 'Herramientas y microscopio', c: 'herramientas', d: 'Lo nuevo de hasta 300 € se resta de una vez. Si es más caro, tu gestor lo reparte en varios años.' },
+    { k: 'equipos', g: 1, n: 'Ordenador, impresora y cámaras', c: 'otros', d: 'También la caja, el lector y la pantalla de la tienda. Con la misma regla de los 300 €.' },
+    { k: 'muebles', g: 1, n: 'Vitrinas, muebles y luces', c: 'otros', d: 'Mostrador, estanterías, rótulo, focos. Con la misma regla de los 300 €.' },
+    { k: 'arreglos', g: 1, n: 'Arreglos del local', c: 'otros', d: 'Pintura, electricista, cerrajero, persiana. Una reforma grande se reparte en varios años.' },
+    { k: 'comisiones', g: 1, n: 'Comisiones del banco y del datáfono', c: 'banco', d: 'Te las cobran solas cada mes. Descarga el extracto: ahí están todas.' },
+    { k: 'intereses', g: 1, n: 'Intereses de un préstamo de la tienda', c: 'banco', d: 'Solo los intereses. Lo que devuelves del préstamo no cuenta.' },
+    { k: 'programas', g: 1, n: 'Web, dominio y programas', c: 'publicidad', d: 'Dominio, almacenamiento, programa de facturas y suscripciones que uses para la tienda.' },
+    { k: 'anuncios', g: 1, n: 'Anuncios en Instagram, TikTok o Google', c: 'publicidad', t: 'ue', d: 'La factura suele venir de Irlanda y sin IVA. Si es así, díselo a tu gestor: hay que estar en el registro europeo.' },
+    { k: 'impresion', g: 1, n: 'Tarjetas, carteles y vinilos', c: 'publicidad', d: 'Imprenta, folletos, el vinilo del escaparate y el diseño.' },
+    { k: 'regalos', g: 1, n: 'Fundas y protectores que regalas', c: 'accesorios', d: 'Por lo que te costaron a ti. Si ya apuntaste esa factura de compra, no la pongas otra vez.' },
+    { k: 'envios', g: 1, n: 'Envíos y mensajería', c: 'otros', d: 'Paquetes a clientes, devoluciones a proveedores y portes de las piezas.' },
+    { k: 'limpieza', g: 1, n: 'Limpieza, alarma y extintores', c: 'otros', d: 'Productos o empresa de limpieza, cuota de la alarma y revisión de los extintores.' },
+    { k: 'seguro', g: 1, n: 'Seguro de la tienda', c: 'seguros', d: 'El del local, el de responsabilidad y el de robo. No llevan IVA que restar.' },
+    { k: 'tasas', g: 1, n: 'Basura, IBI y otras tasas del local', c: 'otros', t: 'sin', d: 'Cuando las pagas tú. Vale el recibo del ayuntamiento.' },
+    { k: 'cursos', g: 1, n: 'Cursos y libros de reparación', c: 'otros', d: 'Formación de microsoldadura, talleres, manuales y revistas del oficio.' },
+    { k: 'ropa', g: 1, n: 'Ropa de trabajo con el logo', c: 'otros', d: 'Camisetas, batas o polos de la tienda. La ropa normal no cuenta, aunque la uses allí.' },
+    { k: 'viajes', g: 1, n: 'Viajes a ferias y a proveedores', c: 'otros', iva: 10, d: 'Tren, hotel o taxi de ese día. Guarda algo que lo demuestre: la entrada, un correo, la compra.' },
+    { k: 'telefono', g: 2, n: 'Línea de móvil', c: 'suministros', d: 'Solo si esa línea es nada más para la tienda. Si también es la tuya personal, no la admiten.' },
+    { k: 'comidas', g: 2, auto: 1, n: 'Comidas en días de trabajo', c: 'otros', iva: 10, d: 'Hasta 26,67 € al día, en un bar o restaurante, por trabajo y pagadas con tarjeta o Bizum. En efectivo no valen.' },
+    { k: 'salud', g: 2, auto: 1, n: 'Tu seguro médico', c: 'seguros', d: 'Hasta 500 € al año por persona: tú, tu pareja y los hijos menores de 25 que vivan contigo.' },
+    { k: 'coche', g: 2, n: 'Gasolina y taller del coche', c: 'otros', cuenta: [.5, 0], corto: 'cuenta la mitad del IVA', d: 'Se resta la mitad del IVA. En la Renta, nada, salvo que el coche sea solo de la tienda. Aquí se cuenta así.' },
+    { k: 'atenciones', g: 2, n: 'Detalles con clientes y proveedores', c: 'otros', cuenta: [0, 1], corto: 'su IVA no se resta', d: 'Una cesta, un café con un proveedor. Hasta el 1 % de lo que vendes al año, y sin restar el IVA.' },
+  ];
+  const NO_CUELA = [
+    ['Facturas de cosas que no has comprado', 'Ni de un amigo, ni «para rellenar». Hacienda las cruza con quien las hizo, y la multa sale mucho más cara que lo que te ahorras.'],
+    ['Tiques sin tu NIF', 'Con un tique de caja no se resta el IVA. Pide la factura allí mismo, o por correo después.'],
+    ['Multas y recargos', 'Ni las de tráfico ni las de Hacienda por presentar tarde.'],
+    ['La compra, la ropa de calle o el gimnasio', 'Son gastos tuyos, no de la tienda, aunque los pagues con la cuenta del negocio.'],
+    ['La luz y el internet de tu casa', 'Teniendo tienda, casi nunca. Solo una parte pequeña si has declarado que también trabajas en casa.'],
+    ['El IVA y la Renta que pagas', 'Los propios impuestos no se restan.'],
+  ];
+  const ENTERO = [1, 1], cuentaDe = f => f.relleno && RELLENOS.find(x => x.k === f.relleno)?.cuenta || ENTERO;
   const REC = { 21: 5.2, 10: 1.4, 4: .5 };
   /** Reparte un importe en base, IVA, recargo y retención. con = el importe es el total de la factura; si no, es la base. */
   function reparte({ importe, con, tipo, iva, ret }) {
@@ -175,21 +214,49 @@
     o.prorrata = sin ? (con ? Math.min(100, Math.ceil(con / (con + sin) * 100)) : 0) : 100;
     o.dedBase = 0; o.ded = 0; o.gastos = {};
     for (const f of fs) if (f.clase !== 'ingreso') {
-      const v = val(f), k = CAT[f.categoria] || CAT.otros, rec = k.venta && p.nuevos === 'recargo';
+      const v = val(f), k = CAT[f.categoria] || CAT.otros, rec = k.venta && p.nuevos === 'recargo', [pIva, pRen] = cuentaDe(f);
       if (v.re) mas(f.categoria === 'alquiler' ? o.alquiler : o.profes, v.b, v.b, v.re);
       let ded = 0;
       if (f.tipo === 'isp' || f.tipo === 'ue') {
         const q = Math.round(v.b * .21);
         if (rec) { mas(o.r309, v.b, v.b, q + Math.round(v.b * .052)); if (!k.soloIva) o.gas += q + Math.round(v.b * .052); }
-        else { mas(o[f.tipo], v.b, v.b, q); const d = k.comun ? Math.round(q * o.prorrata / 100) : q; o[f.tipo].ded = (o[f.tipo].ded || 0) + d; if (!k.soloIva) o.gas += q - d; }
-      } else if (f.tipo === 'normal' && !rec) { ded = k.comun ? Math.round(v.c * o.prorrata / 100) : v.c; o.ded += ded; if (ded) o.dedBase += v.b; }
-      if (!k.soloIva) o.gas += v.b + v.c + v.rq - ded;
+        else { mas(o[f.tipo], v.b, v.b, q); const d = Math.round((k.comun ? q * o.prorrata / 100 : q) * pIva); o[f.tipo].ded = (o[f.tipo].ded || 0) + d; if (!k.soloIva) o.gas += Math.round((q - d) * pRen); }
+      } else if (f.tipo === 'normal' && !rec) { ded = Math.round((k.comun ? v.c * o.prorrata / 100 : v.c) * pIva); o.ded += ded; if (ded) o.dedBase += v.b; }
+      if (!k.soloIva) o.gas += Math.round((v.b + v.c + v.rq - ded) * pRen);
       const g = o.gastos[f.categoria in CAT ? f.categoria : 'otros'] ??= { n: 0, total: 0 }; g.n++; g.total += v.b + v.c + v.rq;
     }
     o.nFac = fs.length;
     o.b21 = o.rep.base + o.usado.base + o.general.base + o.otros.base; o.c21 = o.rep.cuota + o.usado.cuota + o.general.cuota + o.otros.cuota;
     o.devengado = o.c21 + o.isp.cuota + o.ue.cuota;
     o.deducible = o.ded + (o.isp.ded || 0) + (o.ue.ded || 0);
+    return o;
+  }
+
+  /* ---------- Cobros ----------
+     Cómo ha pagado cada cliente. Se guarda aparte: {como} o, si pagó de dos maneras, {como: 'partes', efectivo, resto}. */
+  const COMO = { efectivo: 'Efectivo', bizum: 'Bizum', transferencia: 'Transferencia', tarjeta: 'Tarjeta' }, BANCO = ['bizum', 'transferencia', 'tarjeta'];
+  const TOPE_EFECTIVO = 100000;        // desde 1.000 € una operación con una tienda no se puede pagar en efectivo, ni una parte (Ley 7/2012, art. 7)
+  const comoVale = c => !!c && (Object.hasOwn(COMO, c.como) || c.como === 'partes' && BANCO.includes(c.resto) && cents(c.efectivo) > 0);
+  function parteCobro(total, c) {
+    const o = { efectivo: 0, bizum: 0, transferencia: 0, tarjeta: 0, sin: 0 };
+    if (!comoVale(c)) o.sin = total;
+    else if (c.como === 'partes') { o.efectivo = Math.min(total, cents(c.efectivo)); o[c.resto] = total - o.efectivo; }
+    else o[c.como] = total;
+    return o;
+  }
+  const nombreCobro = c => !comoVale(c) ? '' : c.como === 'partes' ? `Efectivo y ${c.resto === 'bizum' ? 'Bizum' : COMO[c.resto].toLowerCase()}` : COMO[c.como];
+  /** Todo lo que ya se ha cobrado, lo último primero. como = {id: cómo se pagó}. Cuenta el día del cobro, no el de la venta. */
+  function cobros({ reps, movs, facturas, como }) {
+    const l = [], mas = (kind, x, fecha, total, nombre, desc) => { if (total > 0 && fecha) l.push({ id: x.id, kind, fecha, total, nombre, desc, c: comoVale(como[x.id]) ? como[x.id] : null, p: parteCobro(total, como[x.id]) }); };
+    for (const r of reps) if (r.estado_pago === 'pagado') mas('rep', r, r.fecha_pago || r.fecha, cents(r.facturado), r.cliente, [r.modelo, r.descripcion].filter(Boolean).join(': ') + (r.estado !== 'finalizada' ? ' (por adelantado)' : ''));
+    for (const m of movs) if (m.estado === 'vendido' && m.fecha_cobro) mas('mov', m, m.fecha_cobro, cents(m.precio_venta), `${m.marca} ${m.modelo}`, 'Venta de móvil');
+    for (const f of facturas) if (f.clase === 'ingreso') mas('fac', f, f.fecha, cents(f.base) + cents(f.cuota), f.concepto || 'Otra venta', 'Otra venta');
+    return l.sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.nombre < b.nombre ? -1 : 1);
+  }
+  /** Sumas de una lista de cobros. banco = bizum + transferencia + tarjeta. n = cuántos hay en cada sitio (los de dos maneras cuentan en los dos). */
+  function sumaCobros(l) {
+    const o = { total: 0, efectivo: 0, bizum: 0, transferencia: 0, tarjeta: 0, banco: 0, sin: 0, n: { efectivo: 0, bizum: 0, transferencia: 0, tarjeta: 0, banco: 0, sin: 0 } };
+    for (const x of l) { o.total += x.total; for (const k in x.p) if (x.p[k]) { o[k] += x.p[k]; o.n[k]++; if (BANCO.includes(k)) { o.banco += x.p[k]; o.n.banco++; } } }
     return o;
   }
 
@@ -269,6 +336,6 @@
     return l;
   }
 
-  root.Impuestos = { AÑO_OFICIAL, AEAT, MODELOS, PERFIL, CAT, TIPO, plazos, estado, pendiente, reparte, cuentas, trimestre, terceros, pistas, repaso, clase, enModulos, ivaAnual, rango, triDe, nombrePeriodo, numero, tramite, habil, suma, dias, cents };
+  root.Impuestos = { AÑO_OFICIAL, AEAT, MODELOS, PERFIL, CAT, TIPO, RELLENOS, NO_CUELA, cuentaDe, PC130, COMO, BANCO, TOPE_EFECTIVO, comoVale, parteCobro, nombreCobro, cobros, sumaCobros, plazos, estado, pendiente, reparte, cuentas, trimestre, terceros, pistas, repaso, clase, enModulos, ivaAnual, rango, triDe, nombrePeriodo, numero, tramite, habil, suma, dias, cents };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Impuestos;
 })(typeof window !== 'undefined' ? window : globalThis);
