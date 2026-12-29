@@ -149,7 +149,52 @@
     return f;
   }
 
-  const api = { forecast, cents, eur, monthOf, repOp, movOp, operations, totals, byMonth, byYear, monthRange, lastMonths, inventory, purchasesByMonth, emptyTotals };
+  /* ---------- Meta del mes ----------
+     La meta es a dónde hay que llegar para seguir creciendo. Por defecto, igualar el último mes con beneficio.
+     meta = { modo: 'anterior' | 'mejor' | 'fija', importe } (euros; solo en «fija»). */
+  const daysIn = k => { const [y, m] = k.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+
+  function goalFor(months, mk, meta) {
+    const modo = meta && ['mejor', 'fija'].includes(meta.modo) ? meta.modo : 'anterior';
+    if (modo === 'fija' && cents(meta.importe) > 0) return { modo, objetivo: cents(meta.importe), ref: null };
+    const past = [...months.keys()].filter(k => k < mk && months.get(k).benef > 0).sort();
+    if (!past.length) return { modo, objetivo: 0, ref: null };
+    const ref = modo === 'mejor' ? past.reduce((a, k) => (months.get(k).benef >= months.get(a).benef ? k : a)) : past[past.length - 1];
+    return { modo, objetivo: months.get(ref).benef, ref };
+  }
+
+  // Beneficio acumulado día a día de un mes: [día 1, día 2, …], en céntimos.
+  function cumByDay(ops, mk) {
+    const day = new Array(daysIn(mk)).fill(0);
+    for (const o of ops) if (o.mes === mk) day[Math.min(day.length, Math.max(1, +o.fecha.slice(8, 10) || 1)) - 1] += o.benef;
+    let acc = 0;
+    return day.map(v => (acc += v));
+  }
+
+  // Todo lo que enseña la gráfica de progreso del mes en curso. hoy = 'AAAA-MM-DD'.
+  function progress(ops, months, hoy, meta) {
+    const mk = monthOf(hoy), dias = daysIn(mk), dia = +hoy.slice(8, 10);
+    const g = goalFor(months, mk, meta);
+    const cum = cumByDay(ops, mk);
+    const hecho = cum[dias - 1];
+    // Si ya hay algo apuntado con fecha posterior a hoy, la línea llega hasta ahí.
+    let corte = dia;
+    for (let i = dias; i > dia; i--) if (cum[i - 1] !== cum[i - 2]) { corte = i; break; }
+    const prevMes = [...months.keys()].filter(k => k < mk && months.get(k).n > 0).sort().pop() || null;
+    const falta = Math.max(0, g.objetivo - hecho);
+    const quedan = dias - dia + 1; // contando hoy
+    return {
+      mes: mk, dias, dia, corte, hecho, ...g, cum, falta, quedan,
+      pct: g.objetivo > 0 ? hecho / g.objetivo : 0,
+      lograda: g.objetivo > 0 && hecho >= g.objetivo,
+      porDia: falta ? Math.ceil(falta / quedan) : 0,
+      // Al mismo ritmo que llevas: beneficio medio por día × días del mes.
+      ritmo: hecho > 0 && corte < dias ? Math.round(hecho / corte * dias) : null,
+      prevMes, prev: prevMes ? cumByDay(ops, prevMes) : null,
+    };
+  }
+
+  const api = { forecast, cents, eur, monthOf, repOp, movOp, operations, totals, byMonth, byYear, monthRange, lastMonths, inventory, purchasesByMonth, emptyTotals, daysIn, goalFor, cumByDay, progress };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Calc = api;
 })(typeof window !== 'undefined' ? window : globalThis);

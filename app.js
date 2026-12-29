@@ -15,6 +15,8 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<':
 const fmtEUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' });
 const fmtCompact = new Intl.NumberFormat('es-ES', { notation: 'compact', maximumFractionDigits: 1 });
 const eur = c => fmtEUR.format((c || 0) / 100);                 // céntimos → «1.234,50 €»
+// «1.234,50 €» con los céntimos más pequeños, para las cifras grandes.
+const big = html => String(html).replace(/^(-?[\d.]+)(,\d{2}\s€)$/, '$1<small>$2</small>');
 const eurN = n => fmtEUR.format(Number(n) || 0);                 // euros → «1.234,50 €»
 const axisEur = c => { const v = c / 100; return (Math.abs(v) >= 1000 ? fmtCompact.format(v) : String(Math.round(v))) + ' €'; };
 const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -81,7 +83,7 @@ const actPill = kind => kind === 'rep' ? '<span class="pill t-v">Reparación</sp
 
 /* ---------- Estado ---------- */
 const S = {
-  rep: [], mov: [], cal: [], ready: false,
+  rep: [], mov: [], cal: [], meta: null, ready: false,
   tab: 'dash', mounted: null,
   dash: { donut: 'mes' },
   repF: { q: '', mes: '', estado: '', pago: '', sort: 'fecha', dir: -1, limit: 100 },
@@ -162,6 +164,8 @@ const SYNC_CRED = 'almantec-cn.sync', SYNC_CACHE = 'almantec-cn.sync.cache';
 const SYNC_APP = 'almantec-control-sync', SYNC_ITER = 310000, SYNC_TOMB_MS = 180 * 86400000;
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const COLS = { rep: 'reparaciones', mov: 'moviles', cal: 'agenda' };
+// La meta del mes va como un registro más del archivo cifrado. Las versiones anteriores de la app lo conservan sin tocarlo.
+const META_KEY = 'ajustes/meta', META_MODOS = ['anterior', 'mejor', 'fija'];
 
 const Sync = {
   cfg: null, cred: null, aes: null, docs: {}, sha: null, etag: null, ver: 0, saved: 0, saving: false, again: false, timer: 0,
@@ -553,8 +557,10 @@ function withProfit(kind, d) {
 }
 function rebuild() {
   const rep = [], mov = [], cal = [];
+  let meta = null;
   for (const [k, v] of Object.entries(Sync.docs)) {
     if (v.x || !v.d) continue;
+    if (k === META_KEY) { meta = META_MODOS.includes(v.d.modo) ? { modo: v.d.modo, importe: v.d.importe ?? null } : null; continue; }
     const i = k.indexOf('/'), col = k.slice(0, i), id = k.slice(i + 1);
     if (col === COLS.rep) rep.push({ ...withProfit('rep', v.d), id, _t: v.t });
     else if (col === COLS.mov) mov.push({ ...withProfit('mov', v.d), id, _t: v.t });
@@ -563,7 +569,7 @@ function rebuild() {
   rep.sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0));
   mov.sort((a, b) => (a.fecha_compra < b.fecha_compra ? 1 : a.fecha_compra > b.fecha_compra ? -1 : 0));
   cal.sort(calSort);
-  S.rep = rep; S.mov = mov; S.cal = cal;
+  S.rep = rep; S.mov = mov; S.cal = cal; S.meta = meta;
 }
 const onDocsChanged = debounce(() => { rebuild(); if (S.ready) render(); }, 30);
 
@@ -786,7 +792,7 @@ function openRepForm(rec, pre = {}) {
     const f = parseMoney(val('facturado')), p = parseMoney(val('coste_pieza')), o = parseMoney(val('otros_costes'));
     const ok = [f, p, o].every(x => x === null || !isNaN(x));
     const cf = C.cents(f), cc = C.cents(p) + C.cents(o), b = cf - cc;
-    m.querySelector('#pv').innerHTML = `<div><span>Facturado</span><b>${ok ? eur(cf) : '—'}</b></div><div><span>Costes</span><b class="c-r">${ok ? eur(cc) : '—'}</b></div><div><span>${form.elements.estado.value === 'finalizada' ? 'Beneficio' : 'Beneficio previsto'}</span><b class="${b < 0 ? 'c-r' : 'c-g'}">${ok ? eur(b) : '—'}</b></div>`;
+    m.querySelector('#pv').innerHTML = `<div><span>Facturado</span><b>${ok ? eur(cf) : '—'}</b></div><div><span>Costes</span><b class="c-p">${ok ? eur(cc) : '—'}</b></div><div><span>${form.elements.estado.value === 'finalizada' ? 'Beneficio' : 'Beneficio previsto'}</span><b class="${b < 0 ? 'c-r' : 'c-g'}">${ok ? eur(b) : '—'}</b></div>`;
     m.querySelector('#fgFechaPago').hidden = form.elements.estado_pago.value !== 'pagado';
   };
   form.addEventListener('input', preview);
@@ -877,7 +883,7 @@ function openMovForm(rec) {
     const ok = [pc, ca, pv].every(x => x === null || !isNaN(x));
     const coste = C.cents(pc) + C.cents(ca);
     const b = C.cents(pv) - coste;
-    m.querySelector('#pv').innerHTML = `<div><span>Coste total</span><b class="c-r">${ok ? eur(coste) : '—'}</b></div>`
+    m.querySelector('#pv').innerHTML = `<div><span>Coste total</span><b class="c-p">${ok ? eur(coste) : '—'}</b></div>`
       + (sold ? `<div><span>Precio de venta</span><b>${ok && pv !== null ? eur(C.cents(pv)) : '—'}</b></div><div><span>Beneficio</span><b class="${b < 0 ? 'c-r' : 'c-g'}">${ok && pv !== null ? eur(b) : '—'}</b></div>`
         : `<div style="grid-column:span 2"><span>Beneficio</span><b class="muted" style="font-size:14px;font-family:var(--f-body)">Sin vender: cuenta como inventario, no como beneficio</b></div>`);
   };
@@ -981,11 +987,12 @@ function attachTips(el, svg, getTip) {
   el.addEventListener('pointerleave', () => { tip.hidden = true; $$('.hit.on', svg).forEach(h => h.classList.remove('on')); el.dispatchEvent(new CustomEvent('hover-i', { detail: -1 })); });
 }
 
-function barChart(el, { cats, labels, tipTitles, series, height = 230 }) {
+// ref = { value, label }: línea de meta. ghost = { i, value, label }: hasta dónde llegaría esa barra al ritmo actual.
+function barChart(el, { cats, labels, tipTitles, series, height = 250, ref, ghost }) {
   const W = Math.max(280, el.clientWidth || 600), H = height;
-  const pad = { l: 58, r: 6, t: 12, b: 26 };
+  const pad = { l: 58, r: 6, t: ref ? 22 : 12, b: 26 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
-  const all = series.flatMap(s => s.values);
+  const all = [...series.flatMap(s => s.values), ref?.value || 0, ghost?.value || 0];
   const ticks = niceTicks(Math.min(0, ...all), Math.max(0, ...all));
   const lo = ticks[0], hi = ticks.at(-1);
   const y = v => pad.t + ih - ((v - lo) / (hi - lo)) * ih;
@@ -999,23 +1006,25 @@ function barChart(el, { cats, labels, tipTitles, series, height = 230 }) {
   s += '</g>';
   cats.forEach((c, i) => {
     const gx = pad.l + band * i + (band - groupW) / 2;
+    if (ghost && ghost.i === i) s += `<path class="ghost" d="${barPath(gx + 1, y(0), y(ghost.value), bw - 2, 5)}"/>`;
     series.forEach((se, j) => {
       const v = se.values[i];
       if (v) s += `<path d="${barPath(gx + j * (bw + gap), y(0), y(v), bw)}" fill="${se.color}"/>`;
     });
     if (i % every === 0 || i === cats.length - 1 && cats.length <= 13) s += `<text x="${pad.l + band * i + band / 2}" y="${H - 8}" text-anchor="middle">${esc(labels[i])}</text>`;
   });
+  if (ref) s += `<line class="goal" x1="${pad.l}" x2="${W - pad.r}" y1="${y(ref.value)}" y2="${y(ref.value)}"/><text class="goal-t" x="${pad.l + 2}" y="${y(ref.value) - 7}">${esc(ref.label)}</text>`;
   cats.forEach((c, i) => { s += `<rect class="hit" data-i="${i}" x="${pad.l + band * i}" y="${pad.t}" width="${band}" height="${ih}" rx="6"/>`; });
   s += '</svg>';
   el.innerHTML = s;
   const svg = el.querySelector('svg');
   attachTips(el, svg, i => {
     const top = Math.min(...series.map(se => y(Math.max(0, se.values[i]))));
-    return { html: tipHtml(tipTitles[i], series.map(se => [se.label, eur(se.values[i]), se.color])), x: pad.l + band * i + band / 2, y: top };
+    return { html: tipHtml(tipTitles[i], [...series.map(se => [se.label, eur(se.values[i]), se.color]), ...(ghost && ghost.i === i ? [[ghost.label, eur(ghost.value)]] : []), ...(ref ? [['Meta', eur(ref.value)]] : [])]), x: pad.l + band * i + band / 2, y: top };
   });
 }
 
-function lineChart(el, { cats, labels, tipTitles, values, color, label, height = 230, extraTip }) {
+function lineChart(el, { cats, labels, tipTitles, values, color, label, height = 250, extraTip }) {
   const W = Math.max(280, el.clientWidth || 600), H = height;
   const pad = { l: 58, r: 10, t: 12, b: 26 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
@@ -1083,13 +1092,14 @@ const SER = {
 const legend = keys => `<div class="legend">${keys.map(k => `<span><i style="background:${SER[k].color}"></i>${SER[k].label}</span>`).join('')}</div>`;
 
 /* ---------- Piezas comunes de la interfaz ---------- */
-const kpi = ({ label, value, sub = '', icon = '', tone = '', cls = '' }) =>
-  `<div class="kpi ${cls}"><div class="head"><span>${esc(label)}</span>${icon ? `<span class="ico ${tone}">${icon}</span>` : ''}</div><div class="val">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+// Bloque de color con una cifra. k = color: verde, azul, rosa, naranja, rojo, violeta, amarillo o nada (gris tranquilo).
+const kpi = ({ label, value, sub = '', k = '', cls = '' }) =>
+  `<div class="kpi ${k ? 'k-' + k : 'calma'} ${cls}"><div class="head">${esc(label)}</div><div class="val">${big(value)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 const thSort = (label, key, st, cls = '') => {
   const on = st.sort === key;
   return `<th class="${cls} ${on ? 'sorted' : ''}" aria-sort="${on ? (st.dir < 0 ? 'descending' : 'ascending') : 'none'}"><button type="button" data-sort="${key}">${esc(label)}<span class="arr">${on && st.dir > 0 ? '▲' : '▼'}</span></button></th>`;
 };
-const emptyBox = (title, text, actions = '') => `<div class="empty"><div class="badge-i">${ICON.box}</div><h3>${esc(title)}</h3><p>${text}</p>${actions ? `<div class="row" style="justify-content:center">${actions}</div>` : ''}</div>`;
+const emptyBox = (title, text, actions = '') => `<div class="empty"><h3>${esc(title)}</h3><p>${text}</p>${actions ? `<div class="row" style="justify-content:center">${actions}</div>` : ''}</div>`;
 // Los 12 meses de cada año con datos y del año actual, aunque estén vacíos, para ir rellenándolos.
 const yearMonths = keys => {
   const yrs = [...new Set([curMonth().slice(0, 4), ...keys.filter(Boolean).map(k => k.slice(0, 4))])].sort();
@@ -1129,7 +1139,6 @@ function render() {
   const tc = $('#tabCalN'); tc.hidden = !hoy; tc.textContent = hoy; tc.title = 'Anotaciones de hoy sin hacer';
   const avail = d.inv.disponibles + d.inv.reservados;
   const tm = $('#tabMovN'); tm.hidden = !avail; tm.textContent = avail; tm.title = 'Móviles sin vender';
-  tm.style.background = 'var(--blue-bg)'; tm.style.color = 'var(--blue)';
   const v = VIEWS[S.tab];
   const main = $('#main');
   if (S.mounted !== S.tab) {
@@ -1137,31 +1146,176 @@ function render() {
     v.bind?.(main.firstElementChild);
     S.mounted = S.tab;
   }
+  renderCover(v, d);
   v.update(main.firstElementChild, d);
 }
+// Portada: el nombre de la sección en grande y al lado la cifra que más importa en ella.
+function renderCover(v, d) {
+  document.documentElement.dataset.seccion = S.tab; // da el color de la sección
+  $('#coverTitle').textContent = v.title();
+  const rep = $('#btnAddRep'), mov = $('#btnAddMov'), main = { dash: rep, rep, mov }[S.tab];
+  for (const b of [rep, mov]) { b.classList.toggle('primary', b === main); b.classList.toggle('ghost', b !== main); }
+  $('#coverFig').innerHTML = v.cover(d);
+}
+const coverNum = (value, label, sub = '') => `<div class="cf"><b class="cf-n${/€/.test(value) ? ' eur' : ''}">${big(value)}</b><span class="cf-l">${esc(label)}</span>${sub ? `<span class="cf-s">${esc(sub)}</span>` : ''}</div>`;
 window.addEventListener('resize', debounce(() => { if (S.ready) render(); }, 200));
 // Cada minuto: los colores del calendario dependen de la hora (hora pasada, día pasado).
 setInterval(() => { if (S.ready && S.tab === 'cal' && !layerStack.length) render(); }, 60000);
 
+/* ---------- META Y PROGRESO DEL MES ---------- */
+const mesL = k => k ? MONTHS[+k.slice(5, 7) - 1].toLowerCase() : '';
+const progressNow = d => C.progress(d.ops, d.months, todayISO(), S.meta);
+const metaName = p => !p.objetivo ? 'Sin meta' : p.modo === 'fija' ? 'La que has puesto tú' : p.modo === 'mejor' ? `Igualar tu mejor mes, ${mesL(p.ref)}` : `Igualar ${mesL(p.ref)}`;
+
+// Una frase: cómo va el mes y qué falta.
+function progressText(p) {
+  if (!p.objetivo) return 'Pon una meta y verás a dónde tienes que llegar este mes.';
+  if (p.lograda) {
+    const extra = p.hecho - p.objetivo;
+    return extra ? `Meta conseguida. Llevas <b>${eur(extra)}</b> por encima.` : 'Meta conseguida, justo en el objetivo.';
+  }
+  const fin = p.modo === 'fija' ? 'para llegar a tu meta' : p.modo === 'mejor' ? `para igualar ${mesL(p.ref)}, tu mejor mes` : `para igualar ${mesL(p.ref)} y seguir creciendo`;
+  return `Te faltan <b>${eur(p.falta)}</b> ${fin}.`;
+}
+
+function progressHtml(p, prev) {
+  const pct = Math.max(0, Math.round(p.pct * 100));
+  const dif = p.ritmo == null ? 0 : p.ritmo - p.objetivo;
+  const llegada = p.lograda ? p.cum.findIndex(v => v >= p.objetivo) + 1 : 0;
+  const tile = (l, v, s, extra = '') => `<div class="pt"><span class="pt-l">${l}</span><b class="pt-v">${v}</b><span class="pt-s">${s}</span>${extra}</div>`;
+  return `
+    <div class="pg-lead">
+      <span class="pg-l">Beneficio del mes</span>
+      <b class="pg-n">${big(eur(p.hecho))}</b>
+      ${p.objetivo ? `<div class="pg-bar" role="img" aria-label="${pct} % de la meta"><span style="width:${Math.min(100, pct)}%"></span></div>` : ''}
+      <p class="pg-t">${progressText(p)}</p>
+    </div>
+    <div class="pg-chart">
+      <div class="pg-h"><h2>Progreso del mes</h2><div class="pg-leg">
+        <span><i class="lk now"></i>${esc(MONTHS[+p.mes.slice(5) - 1])}</span>${p.prevMes ? `<span><i class="lk prev"></i>${esc(MONTHS[+p.prevMes.slice(5) - 1])}</span>` : ''}${p.ritmo != null ? '<span><i class="lk pace"></i>A este ritmo</span>' : ''}${p.objetivo ? '<span><i class="lk meta"></i>Meta</span>' : ''}</div></div>
+      <div class="plot" id="cProg"></div>
+    </div>
+    <div class="pg-tiles">
+      ${tile('Meta del mes', p.objetivo ? big(eur(p.objetivo)) : '—', esc(metaName(p)), `<button type="button" class="pt-b" data-meta>${p.objetivo ? 'Cambiar' : 'Poner meta'}</button>`)}
+      ${p.lograda ? tile('Por encima de la meta', big(eur(p.hecho - p.objetivo)), `Conseguida el día ${llegada}`)
+        : tile('Cada día hasta fin de mes', p.objetivo ? big(eur(p.porDia)) : '—', p.quedan === 1 ? 'Hoy es el último día' : `Quedan ${p.quedan} días contando hoy`)}
+      ${tile('A este ritmo acabas en', p.ritmo != null ? big(eur(p.ritmo)) : p.hecho > 0 ? big(eur(p.hecho)) : '—',
+        p.ritmo == null ? (p.hecho > 0 ? 'Hoy se cierra el mes' : 'Se calcula con el primer beneficio') : !p.objetivo ? 'Con la media de cada día' : dif >= 0 ? `${eur(dif)} por encima de la meta` : `${eur(-dif)} por debajo de la meta`)}
+      ${tile('Por terminar', prev.n ? big(eur(prev.benef)) : '0', prev.n ? `${prev.n} reparaci${prev.n === 1 ? 'ón' : 'ones'} de este mes sin finalizar` : 'Nada a medias este mes')}
+    </div>`;
+}
+
+// Beneficio acumulado día a día, el mes anterior detrás, la meta y a dónde se llega al ritmo actual.
+function progressChart(el, p) {
+  const W = Math.max(260, el.clientWidth || 600), H = Math.max(210, el.clientHeight || 300);
+  const small = W < 480;
+  const pad = { l: small ? 42 : 56, r: 12, t: 26, b: 26 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const prev = p.prev ? Array.from({ length: p.dias }, (_, i) => p.prev[i === p.dias - 1 ? p.prev.length - 1 : Math.min(i, p.prev.length - 1)]) : null;
+  const vals = [0, p.objetivo, p.ritmo || 0, ...p.cum, ...(prev || [])];
+  const ticks = niceTicks(Math.min(...vals), Math.max(...vals, 10000), small ? 3 : 4);
+  const lo = ticks[0], hi = ticks.at(-1);
+  const y = v => pad.t + ih - ((v - lo) / (hi - lo)) * ih;
+  const x = d => pad.l + iw * d / p.dias;                       // día 0 = antes de empezar el mes
+  const path = (arr, n) => 'M' + [[0, 0], ...arr.slice(0, n).map((v, i) => [i + 1, v])].map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join('L');
+  const n = p.corte, mesN = MONTHS[+p.mes.slice(5) - 1].toLowerCase();
+  const finY = y(p.objetivo);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(`Progreso de ${mesN}: ${eur(p.hecho)} el día ${p.dia}.` + (p.objetivo ? ` Meta: ${eur(p.objetivo)}.` : '') + (p.ritmo != null ? ` A este ritmo acabaría en ${eur(p.ritmo)}.` : ''))}"><g class="grid">`;
+  for (const t of ticks) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" class="${t === 0 ? 'zero' : ''}"/><text x="${pad.l - 8}" y="${y(t) + 3.5}" text-anchor="end">${esc(axisEur(t))}</text>`;
+  s += '</g>';
+  const marks = small ? [1, 10, 20, p.dias] : [1, 5, 10, 15, 20, 25, p.dias];
+  for (const d of marks) if (Math.abs(x(d) - x(p.dia)) > (small ? 34 : 30)) s += `<text x="${x(d)}" y="${H - 7}" text-anchor="${d === p.dias ? 'end' : 'middle'}">${d}</text>`;
+  s += `<line class="hoy" x1="${x(p.dia)}" x2="${x(p.dia)}" y1="${y(p.cum[p.dia - 1])}" y2="${pad.t + ih}"/><text class="hoy-t" x="${Math.min(x(p.dia), W - pad.r - 10)}" y="${H - 7}" text-anchor="middle">Hoy</text>`;
+  if (prev) s += `<path class="l-prev" d="${path(prev, p.dias)}"/>`;
+  s += `<path class="l-area" d="${path(p.cum, n)}L${x(n).toFixed(1)},${y(0).toFixed(1)}Z"/>`;
+  if (p.objetivo) s += `<line class="l-meta" x1="${pad.l}" x2="${x(p.dias)}" y1="${finY}" y2="${finY}"/>`;
+  if (p.ritmo != null) s += `<path class="l-pace" d="M${x(n)},${y(p.hecho)}L${x(p.dias)},${y(p.ritmo)}"/>`;
+  s += `<path class="l-now" d="${path(p.cum, n)}"/>`;
+  if (p.objetivo) s += `<circle class="m-meta" cx="${x(p.dias)}" cy="${finY}" r="6.5"/><circle class="m-meta-in" cx="${x(p.dias)}" cy="${finY}" r="2.5"/><text class="t-meta" x="${pad.l + 4}" y="${finY - 9}">Meta: ${esc(eur(p.objetivo))}</text>`;
+  s += `<circle class="m-now" cx="${x(n)}" cy="${y(p.hecho)}" r="6"/>`;
+  s += '<circle class="xd" r="5" visibility="hidden"/>';
+  for (let d = 1; d <= p.dias; d++) s += `<rect class="hit" data-i="${d}" x="${x(d) - iw / p.dias / 2}" y="${pad.t}" width="${iw / p.dias}" height="${ih}"/>`;
+  s += '</svg>';
+  el.innerHTML = s;
+  const svg = el.querySelector('svg'), xd = svg.querySelector('.xd');
+  const at = d => d <= n ? p.cum[d - 1] : p.ritmo != null ? Math.round(p.hecho + (p.ritmo - p.hecho) * (d - n) / (p.dias - n)) : null;
+  el.addEventListener('hover-i', e => {
+    const d = e.detail, v = d > 0 ? at(d) : null;
+    if (v == null) { xd.setAttribute('visibility', 'hidden'); return; }
+    xd.setAttribute('cx', x(d)); xd.setAttribute('cy', y(v)); xd.setAttribute('visibility', 'visible');
+  });
+  attachTips(el, svg, d => {
+    const v = at(d), rows = [];
+    if (d <= n) {
+      const hoy = p.cum[d - 1] - (d > 1 ? p.cum[d - 2] : 0);
+      rows.push(['Llevabas', eur(v)], ['Ese día', (hoy > 0 ? '+' : '') + eur(hoy)]);
+      if (d === p.dia) rows[0][0] = 'Llevas';
+    } else if (v != null) rows.push(['A este ritmo', eur(v)]);
+    if (prev) rows.push([`${MONTHS[+p.prevMes.slice(5) - 1]}, mismo día`, eur(prev[d - 1])]);
+    if (p.objetivo) rows.push(['Meta', eur(p.objetivo)]);
+    return { html: tipHtml(`${d} de ${mesN}`, rows), x: x(d), y: y(v ?? p.hecho) };
+  });
+}
+
+function openMeta() {
+  const d = derived(), mk = curMonth(), cur = S.meta?.modo || 'anterior';
+  const g = m => C.goalFor(d.months, mk, { modo: m });
+  const a = g('anterior'), b = g('mejor');
+  const val = x => x.objetivo ? `<b class="mo-v">${eur(x.objetivo)}</b>` : '<b class="mo-v muted">Sin datos aún</b>';
+  const m = openLayer(`
+    <div class="modal-h"><h2>Meta del mes</h2><button class="icon-btn sm" type="button" data-close aria-label="Cerrar">${ICON.x}</button></div>
+    <form class="modal-b" novalidate>
+      <p style="margin:0;color:var(--fg-2)">Es la línea a la que tiene que llegar el beneficio antes de que acabe el mes. Se comparte con todos tus dispositivos.</p>
+      <div class="mo" role="radiogroup" aria-label="Qué meta quieres">
+        <label><input type="radio" name="modo" value="anterior" ${cur === 'anterior' ? 'checked' : ''}><span><b>Igualar el mes anterior</b><small>${a.ref ? `Ahora, ${esc(mesL(a.ref))}. Cambia sola cada mes.` : 'Cambia sola cada mes.'}</small></span>${val(a)}</label>
+        <label><input type="radio" name="modo" value="mejor" ${cur === 'mejor' ? 'checked' : ''}><span><b>Igualar tu mejor mes</b><small>${b.ref ? `Hasta ahora, ${esc(monthName(b.ref).toLowerCase())}.` : 'Sube cuando bates tu récord.'}</small></span>${val(b)}</label>
+        <label><input type="radio" name="modo" value="fija" ${cur === 'fija' ? 'checked' : ''}><span><b>Una cantidad fija</b><small>La misma todos los meses hasta que la cambies.</small></span></label>
+      </div>
+      <div id="moFija">${moneyField('importe', 'Beneficio al que quieres llegar', S.meta?.importe)}</div>
+      <div class="form-alert"></div>
+    </form>
+    <div class="modal-f"><button class="btn" data-close type="button">Cancelar</button><button class="btn primary" type="button" data-save>${ICON.check}Guardar meta</button></div>`, { cls: 'narrow' });
+  const form = m.querySelector('form'), inp = form.elements.importe;
+  const sync = () => { m.querySelector('#moFija').hidden = form.elements.modo.value !== 'fija'; };
+  form.addEventListener('change', e => { sync(); if (e.target.value === 'fija') inp.focus(); });
+  sync();
+  const save = async () => {
+    const modo = form.elements.modo.value;
+    const n = parseMoney(inp.value);
+    const bad = modo === 'fija' && (n === null || isNaN(n) || n <= 0);
+    fgErr(form, 'importe', bad ? (n === null || n === 0 ? 'Escribe la cantidad' : 'Importe no válido (ej.: 1.500)') : '');
+    if (bad) { inp.focus(); return; }
+    closeLayer();
+    await saveMeta({ modo, importe: n && !isNaN(n) ? n : null });
+  };
+  m.querySelector('[data-save]').addEventListener('click', save);
+  form.addEventListener('submit', e => { e.preventDefault(); save(); });
+}
+async function saveMeta(meta) {
+  Sync.write(...META_KEY.split('/'), { ...meta, actualizado_en: new Date().toISOString() });
+  rebuild(); render();
+  savedToast(await Sync.flush(), 'Cambio de meta guardado');
+}
+
 /* ---------- DASHBOARD ---------- */
 VIEWS.dash = {
+  title: () => monthName(curMonth()),
+  cover: d => progressHtml(progressNow(d), C.forecast(S.rep, r => C.monthOf(r.fecha) === curMonth())),
   shell: () => `
-    <div class="sec-h"><div><h2 id="dTitle"></h2><p>Cifras del mes en curso calculadas con los registros guardados.</p></div></div>
     <div id="dEmpty"></div>
-    <section class="kpis" id="dK1"></section>
-    <section class="kpis" id="dK2"></section>
-    <section class="kpis" id="dK3"></section>
+    <section class="kpis" id="dK1" aria-label="Dinero de este mes"></section>
+    <section class="kpis" id="dK2" aria-label="Por actividad"></section>
     <div class="charts">
-      <div class="panel chart"><div class="chart-h"><h3>Facturación, costes y beneficio</h3><span>Últimos 12 meses</span></div>${legend(['fact', 'cost', 'ben'])}<div class="plot" id="cFCB"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Beneficio mes a mes</h3><span data-rango></span></div><div class="plot" id="cBen"></div></div>
       <div class="panel chart"><div class="chart-h"><h3>Ingresos por actividad</h3><div class="seg-switch" id="donutSw"><button type="button" data-v="mes">Este mes</button><button type="button" data-v="total">Todo</button></div></div><div id="cDonut"></div></div>
     </div>
     <div class="charts even">
-      <div class="panel chart"><div class="chart-h"><h3>Evolución mensual del beneficio</h3><span>Últimos 12 meses</span></div><div class="plot" id="cBen"></div></div>
-      <div class="panel chart"><div class="chart-h"><h3>Beneficio de reparaciones y de móviles</h3><span>Últimos 12 meses</span></div>${legend(['rep', 'mov'])}<div class="plot" id="cAct"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Facturación, costes y beneficio</h3><span data-rango></span></div>${legend(['fact', 'cost', 'ben'])}<div class="plot" id="cFCB"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Reparaciones y móviles</h3><span data-rango></span></div>${legend(['rep', 'mov'])}<div class="plot" id="cAct"></div></div>
     </div>
     <div class="charts even">
-      <div class="panel"><div class="toolbar"><div class="chart-h"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Pendiente de cobrar</h3><span id="pendTot"></span></div></div><div class="table-wrap cardify" id="dPend"></div></div>
-      <div class="panel"><div class="toolbar"><div class="chart-h"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Últimas operaciones</h3><button class="link-btn" data-go="total" type="button">Ver todas</button></div></div><div class="table-wrap cardify" id="dLast"></div></div>
+      <div class="panel"><div class="toolbar"><div class="chart-h"><h3>Pendiente de cobrar</h3><span id="pendTot"></span></div></div><div class="table-wrap cardify" id="dPend"></div></div>
+      <div class="panel"><div class="toolbar"><div class="chart-h"><h3>Últimas operaciones</h3><button class="link-btn" data-go="total" type="button">Ver todas</button></div></div><div class="table-wrap cardify" id="dLast"></div></div>
     </div>`,
   bind(root) {
     root.addEventListener('click', e => {
@@ -1176,43 +1330,40 @@ VIEWS.dash = {
     const mk = curMonth();
     const t = d.months.get(mk) || C.emptyTotals();
     const all = C.totals(d.ops);
-    $('#dTitle', root).textContent = 'Resumen de ' + monthName(mk);
+    const p = progressNow(d);
+    progressChart($('#cProg'), p);
     const noData = !S.rep.length && !S.mov.length;
     $('#dEmpty', root).innerHTML = noData ? `<div class="panel">${emptyBox('Todavía no hay operaciones', 'Las cifras y los gráficos se calculan solo con lo que registres. Empieza añadiendo una reparación o un móvil: aparecerá al momento en todos los dispositivos.',
       '<button class="btn" data-add="rep" type="button">Añadir reparación</button><button class="btn primary" data-add="mov" type="button">Añadir móvil</button>')}</div>` : '';
-    const prevMes = C.forecast(S.rep, r => C.monthOf(r.fecha) === mk);
-    const share = t.benef > 0 ? Math.round(Math.max(0, t.repBenef) / (Math.max(0, t.repBenef) + Math.max(0, t.movBenef) || 1) * 100) : 0;
     $('#dK1', root).innerHTML =
-      kpi({ label: 'Beneficio neto del mes', value: eur(t.benef), icon: ICON.trend, tone: 'g', cls: 'hero' + (t.benef < 0 ? ' neg' : ''),
-        sub: `<div style="flex:1;display:flex;flex-direction:column;gap:7px"><div class="split"><span style="width:${share}%;background:var(--s-rep)"></span><span style="width:${t.benef > 0 ? 100 - share : 0}%;background:var(--s-mov)"></span></div><div class="legend"><span><i style="background:var(--s-rep)"></i>Reparaciones ${esc(eur(t.repBenef))}</span><span><i style="background:var(--s-mov)"></i>Móviles ${esc(eur(t.movBenef))}</span></div></div>` })
-      + kpi({ label: 'Facturación del mes', value: eur(t.fact), icon: ICON.euro, tone: 'b', sub: `Cobrado ${esc(eur(t.cobrado))}` })
-      + kpi({ label: 'Costes del mes', value: eur(t.costes), icon: ICON.cost, tone: 'r', sub: `Piezas ${esc(eur(t.repPieza))} · compra móviles ${esc(eur(t.movCompra))}` });
-    $('#dK2', root).innerHTML =
-      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), icon: ICON.wrench, tone: 'v', sub: `Facturado ${esc(eur(t.repFact))}` })
-      + kpi({ label: 'Beneficio de venta de móviles', value: eur(t.movBenef), icon: ICON.phone, tone: 'y', sub: `Ventas ${esc(eur(t.movFact))}` })
-      + kpi({ label: 'Reparaciones hechas este mes', value: String(t.repN), icon: ICON.wrench, sub: prevMes.n ? `${prevMes.n} más sin finalizar` : 'Finalizadas' })
-      + kpi({ label: 'Móviles vendidos del mes', value: String(t.movN), icon: ICON.phone, sub: t.movN ? `Media ${esc(eur(Math.round(t.movBenef / t.movN)))} de beneficio` : 'Ninguno todavía' });
+      kpi({ label: 'Facturación del mes', value: eur(t.fact), k: 'azul', sub: `${t.n} operaci${t.n === 1 ? 'ón' : 'ones'} terminada${t.n === 1 ? '' : 's'}` })
+      + kpi({ label: 'Costes del mes', value: eur(t.costes), k: 'rosa', sub: `Piezas ${esc(eur(t.repPieza))} · compra móviles ${esc(eur(t.movCompra))}` })
+      + kpi({ label: 'Cobrado este mes', value: eur(t.cobrado), k: 'verde', sub: `De ${esc(eur(t.fact))} facturados` })
+      + kpi({ label: 'Dinero pendiente de cobrar', value: eur(all.pendiente), k: all.pendiente ? 'naranja' : '', sub: all.pendiente ? `Reparaciones ${esc(eur(all.repPend))} · móviles ${esc(eur(all.movPend))}` : 'Todo cobrado' });
     const pendRep = S.rep.filter(r => r.estado !== 'finalizada');
     const prev = C.forecast(S.rep);
-    $('#dK3', root).innerHTML =
-      kpi({ label: 'Dinero pendiente de cobrar', value: eur(all.pendiente), icon: ICON.wallet, tone: 'o', sub: `Reparaciones ${esc(eur(all.repPend))} · móviles ${esc(eur(all.movPend))}` })
-      + kpi({ label: 'Reparaciones pendientes', value: String(pendRep.length), icon: ICON.clock, tone: 'o', sub: `${pendRep.filter(r => r.estado === 'en_proceso').length} en proceso · beneficio previsto ${esc(eur(prev.benef))}` })
-      + kpi({ label: 'Móviles para vender', value: String(d.inv.disponibles + d.inv.reservados), icon: ICON.box, tone: 'b', sub: `${d.inv.reservados} reservado${d.inv.reservados === 1 ? '' : 's'} · ${esc(eur(d.inv.invertido))} invertidos` })
-      + kpi({ label: 'Cobrado este mes', value: eur(t.cobrado), icon: ICON.check, tone: 'g', sub: `De ${esc(eur(t.fact))} facturados` });
+    $('#dK2', root).innerHTML =
+      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), k: 'violeta', sub: `${t.repN} hecha${t.repN === 1 ? '' : 's'} este mes · facturado ${esc(eur(t.repFact))}` })
+      + kpi({ label: 'Beneficio de venta de móviles', value: eur(t.movBenef), k: 'amarillo', sub: t.movN ? `${t.movN} vendido${t.movN === 1 ? '' : 's'} · media ${esc(eur(Math.round(t.movBenef / t.movN)))}` : 'Ninguno vendido todavía' })
+      + kpi({ label: 'Reparaciones pendientes', value: String(pendRep.length), sub: `${pendRep.filter(r => r.estado === 'en_proceso').length} en proceso · beneficio previsto ${esc(eur(prev.benef))}` })
+      + kpi({ label: 'Móviles para vender', value: String(d.inv.disponibles + d.inv.reservados), sub: `${d.inv.reservados} reservado${d.inv.reservados === 1 ? '' : 's'} · ${esc(eur(d.inv.invertido))} invertidos` });
 
-    const nMonths = window.innerWidth < 560 ? 6 : 12;
-    const months = C.lastMonths(mk, nMonths);
-    $$('.chart-h > span', root).forEach(sp => { if (/Últimos/.test(sp.textContent)) sp.textContent = `Últimos ${nMonths} meses`; });
+    // Los últimos meses, sin los vacíos de antes del primer registro (siempre al menos 6).
+    const first = [...d.months.keys()].sort()[0] || mk;
+    let months = C.lastMonths(mk, window.innerWidth < 560 ? 6 : 12);
+    while (months.length > 6 && months[0] < first) months = months.slice(1);
+    $$('[data-rango]', root).forEach(sp => { sp.textContent = `Últimos ${months.length} meses`; });
     const get = k => d.months.get(k) || C.emptyTotals();
     const labels = months.map(k => monthShort(k, k.slice(5) === '01' || k === months[0]));
     const titles = months.map(monthName);
+    barChart($('#cBen', root), { cats: months, labels, tipTitles: titles, series: [{ ...SER.ben, values: months.map(k => get(k).benef) }],
+      ref: p.objetivo ? { value: p.objetivo, label: `Meta: ${eur(p.objetivo)}` } : null,
+      ghost: p.ritmo != null ? { i: months.length - 1, value: p.ritmo, label: 'A este ritmo' } : null });
     barChart($('#cFCB', root), { cats: months, labels, tipTitles: titles, series: [
       { ...SER.fact, values: months.map(k => get(k).fact) },
       { ...SER.cost, values: months.map(k => get(k).costes) },
       { ...SER.ben, values: months.map(k => get(k).benef) },
     ] });
-    lineChart($('#cBen', root), { cats: months, labels, tipTitles: titles, values: months.map(k => get(k).benef), color: 'var(--s-ben)', label: 'Beneficio',
-      extraTip: i => [['Operaciones', String(get(months[i]).n)]] });
     barChart($('#cAct', root), { cats: months, labels, tipTitles: titles, series: [
       { ...SER.rep, values: months.map(k => get(k).repBenef) },
       { ...SER.mov, values: months.map(k => get(k).movBenef) },
@@ -1250,8 +1401,10 @@ function repMatches(r, q) {
   return norm(q).split(/\s+/).every(w => hay.includes(w));
 }
 VIEWS.rep = {
+  title: () => 'Reparaciones',
+  cover: () => { const f = C.forecast(S.rep); return f.n ? coverNum(String(f.n), 'sin finalizar', `${eur(f.benef)} de beneficio previsto`) : coverNum(String(S.rep.length), 'en total', 'Ninguna a medias'); },
   shell: () => `
-    <div class="sec-h"><div><h2>Reparaciones</h2><p id="rSum"></p></div><button class="btn primary" type="button" data-add>${ICON.wrench}Nueva reparación</button></div>
+    <p class="lead" id="rSum"></p>
     <section class="panel">
       <div class="toolbar">
         <div class="row">
@@ -1277,7 +1430,6 @@ VIEWS.rep = {
       const ch = e.target.closest('[data-chip]');
       if (ch) { const k = ch.dataset.chip; F[k] = F[k] === ch.dataset.v ? '' : ch.dataset.v; F.limit = 100; render(); return; }
       const so = e.target.closest('[data-sort]'); if (so) { const k = so.dataset.sort; if (F.sort === k) F.dir *= -1; else { F.sort = k; F.dir = -1; } render(); return; }
-      if (e.target.closest('[data-add]')) { openRepForm(); return; }
       if (e.target.closest('[data-more]')) { F.limit += 200; render(); return; }
       const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); askDelete('rep', del.dataset.del); return; }
       const pay = e.target.closest('[data-pay]'); if (pay) { e.stopPropagation(); markPaid('rep', pay.dataset.pay); return; }
@@ -1302,7 +1454,7 @@ VIEWS.rep = {
     const tot = C.totals(rows.filter(r => r.estado === 'finalizada').map(C.repOp));
     const prev = C.forecast(rows);
     $('#rCount', root).textContent = `${rows.length} de ${S.rep.length} reparaciones`;
-    $('#rSum', root).innerHTML = rows.length ? `${filtered ? 'Según filtros' : 'En total'}, finalizadas: facturado <b class="c-b">${eur(tot.fact)}</b> · costes <b class="c-r">${eur(tot.costes)}</b> · beneficio <b class="c-g">${eur(tot.benef)}</b>${prev.n ? ` · <span class="c-o">${prev.n} sin finalizar, beneficio previsto ${eur(prev.benef)}</span>` : ''}` : 'Registra y controla cada reparación. Solo cuentan en las cifras cuando están finalizadas.';
+    $('#rSum', root).innerHTML = rows.length ? `${filtered ? 'Según filtros' : 'En total'}, finalizadas: facturado <b class="c-b">${eur(tot.fact)}</b> · costes <b class="c-p">${eur(tot.costes)}</b> · beneficio <b class="c-g">${eur(tot.benef)}</b>${prev.n ? ` · <span class="c-o">${prev.n} sin finalizar, beneficio previsto ${eur(prev.benef)}</span>` : ''}` : 'Registra y controla cada reparación. Solo cuentan en las cifras cuando están finalizadas.';
     if (!S.rep.length) { $('#rList', root).innerHTML = emptyBox('Sin reparaciones', 'Añade la primera con «Nueva reparación». El beneficio se calcula solo: facturado − pieza − otros costes.'); return; }
     if (!rows.length) { $('#rList', root).innerHTML = emptyBox('Nada coincide', 'Prueba con otra búsqueda o quita los filtros.'); return; }
     const shown = rows.slice(0, F.limit);
@@ -1336,9 +1488,10 @@ function movMatches(m, q) {
   return norm(q).split(/\s+/).every(w => hay.includes(w));
 }
 VIEWS.mov = {
+  title: () => 'Móviles',
+  cover: d => coverNum(String(d.inv.disponibles + d.inv.reservados), 'para vender', `${eur(d.inv.invertido)} invertidos`),
   shell: () => `
-    <div class="sec-h"><div><h2>Móviles</h2><p id="mSum">Compra, inventario y venta de teléfonos.</p></div><button class="btn primary" type="button" data-add>${ICON.phone}Nuevo móvil</button></div>
-    <section class="inv" id="mInv"></section>
+    <section class="kpis" id="mInv" aria-label="Inventario"></section>
     <section class="panel">
       <div class="toolbar">
         <div class="row">
@@ -1365,7 +1518,6 @@ VIEWS.mov = {
       if (ch) { const k = ch.dataset.chip; F[k] = F[k] === ch.dataset.v ? '' : ch.dataset.v; F.limit = 100; render(); return; }
       const inv = e.target.closest('[data-inv]'); if (inv) { F.estado = F.estado === inv.dataset.inv ? '' : inv.dataset.inv; F.cobro = inv.dataset.inv === 'cobro' ? 'pend' : F.cobro; if (inv.dataset.inv === 'cobro') F.estado = 'vendido'; render(); return; }
       const so = e.target.closest('[data-sort]'); if (so) { const k = so.dataset.sort; if (F.sort === k) F.dir *= -1; else { F.sort = k; F.dir = -1; } render(); return; }
-      if (e.target.closest('[data-add]')) { openMovForm(); return; }
       if (e.target.closest('[data-more]')) { F.limit += 200; render(); return; }
       const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); askDelete('mov', del.dataset.del); return; }
       const pay = e.target.closest('[data-pay]'); if (pay) { e.stopPropagation(); markPaid('mov', pay.dataset.pay); return; }
@@ -1378,10 +1530,10 @@ VIEWS.mov = {
     const soldT = C.totals(sold.map(C.movOp).filter(Boolean));
     const pendCobro = sold.filter(m => !m.fecha_cobro);
     $('#mInv', root).innerHTML =
-      kpi({ label: 'Disponibles', value: String(d.inv.disponibles), icon: ICON.box, tone: 'b', sub: `${esc(eur(d.inv.invertidoDisp))} invertidos` })
-      + kpi({ label: 'Reservados', value: String(d.inv.reservados), icon: ICON.clock, tone: 'o', sub: `${esc(eur(d.inv.invertidoRes))} invertidos` })
-      + kpi({ label: 'Vendidos', value: String(sold.length), icon: ICON.trend, tone: 'g', sub: `Beneficio ${esc(eur(soldT.benef))}` })
-      + kpi({ label: 'Ventas sin cobrar', value: eur(soldT.pendiente), icon: ICON.wallet, tone: 'r', sub: `${pendCobro.length} móvil${pendCobro.length === 1 ? '' : 'es'}` });
+      kpi({ label: 'Disponibles', value: String(d.inv.disponibles), k: 'azul', sub: `${esc(eur(d.inv.invertidoDisp))} invertidos` })
+      + kpi({ label: 'Reservados', value: String(d.inv.reservados), k: d.inv.reservados ? 'naranja' : '', sub: `${esc(eur(d.inv.invertidoRes))} invertidos` })
+      + kpi({ label: 'Vendidos', value: String(sold.length), k: 'verde', sub: `Beneficio ${esc(eur(soldT.benef))}` })
+      + kpi({ label: 'Ventas sin cobrar', value: eur(soldT.pendiente), k: soldT.pendiente ? 'rojo' : '', sub: `${pendCobro.length} móvil${pendCobro.length === 1 ? '' : 'es'}` });
     const months = yearMonths(S.mov.flatMap(m => [C.monthOf(m.fecha_compra), C.monthOf(m.fecha_venta)])).reverse();
     $('#mMes', root).innerHTML = monthOptions(months, F.mes, 'Todos los meses');
     $('#mSort', root).value = F.sort;
@@ -1442,6 +1594,8 @@ const actSwitch = (id, val) => `<div class="seg-switch" id="${id}">${[['all', 'T
 
 /* ---------- RESUMEN MENSUAL ---------- */
 VIEWS.mes = {
+  title: () => 'Resumen mensual',
+  cover: d => { const y = S.mesF.month.slice(0, 4), t = d.years.get(y) || C.emptyTotals(); return coverNum(eur(t.benef), `de beneficio en ${y}`, `${t.n} operaci${t.n === 1 ? 'ón' : 'ones'} en el año`); },
   shell: () => `
     <div class="sec-h"><div><h2 id="msTitle"></h2><p>Los 12 meses del año. Elige uno para ver sus operaciones; los vacíos se rellenan solos al añadir registros con esa fecha.</p></div>
       <div class="yearbar"><button class="icon-btn" type="button" data-year="-1" aria-label="Año anterior">${ICON.left}</button><b id="msYear"></b><button class="icon-btn" type="button" data-year="1" aria-label="Año siguiente">${ICON.right}</button></div></div>
@@ -1449,7 +1603,7 @@ VIEWS.mes = {
     <section class="kpis k5" id="msK"></section>
     <section class="breakdown" id="msB"></section>
     <section class="panel">
-      <div class="toolbar"><div class="row" style="justify-content:space-between"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Operaciones del mes</h3>${actSwitch('msAct', S.mesF.act)}</div></div>
+      <div class="toolbar"><div class="row" style="justify-content:space-between"><h3>Operaciones del mes</h3>${actSwitch('msAct', S.mesF.act)}</div></div>
       <div class="table-wrap cardify" id="msList"></div>
     </section>`,
   bind(root) {
@@ -1476,11 +1630,11 @@ VIEWS.mes = {
     const buys = d.buys.get(F.month) || { n: 0, importe: 0 };
     const prev = C.forecast(S.rep, r => C.monthOf(r.fecha) === F.month);
     $('#msK', root).innerHTML =
-      kpi({ label: 'Facturación total', value: eur(t.fact), icon: ICON.euro, tone: 'b', sub: `Cobrado ${esc(eur(t.cobrado))}` })
-      + kpi({ label: 'Costes totales', value: eur(t.costes), icon: ICON.cost, tone: 'r' })
-      + kpi({ label: 'Beneficio total', value: eur(t.benef), icon: ICON.trend, tone: 'g', cls: t.benef < 0 ? 'neg' : '' })
-      + kpi({ label: 'Operaciones', value: String(t.n), icon: ICON.box, sub: `${t.repN} reparaciones · ${t.movN} ventas` })
-      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), icon: ICON.wallet, tone: 'o', sub: 'De las operaciones de este mes' });
+      kpi({ label: 'Facturación total', value: eur(t.fact), k: 'azul', sub: `Cobrado ${esc(eur(t.cobrado))}` })
+      + kpi({ label: 'Costes totales', value: eur(t.costes), k: 'rosa', sub: 'Piezas, compras y otros' })
+      + kpi({ label: 'Beneficio total', value: eur(t.benef), k: t.benef < 0 ? 'rojo' : 'verde', sub: 'Facturado menos costes' })
+      + kpi({ label: 'Operaciones', value: String(t.n), sub: `${t.repN} reparaciones · ${t.movN} ventas` })
+      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), k: t.pendiente ? 'naranja' : '', sub: t.pendiente ? 'De las operaciones de este mes' : 'Todo cobrado' });
     $('#msB', root).innerHTML = `
       <div class="panel bk"><h3><i style="background:var(--s-rep)"></i>Reparaciones</h3><dl class="kv">
         <dt>Facturación</dt><dd>${eur(t.repFact)}</dd><dt>Coste de piezas</dt><dd>${eur(t.repPieza)}</dd><dt>Otros costes</dt><dd>${eur(t.repOtros)}</dd>
@@ -1504,19 +1658,20 @@ VIEWS.mes = {
 
 /* ---------- TOTAL GENERAL ---------- */
 VIEWS.total = {
+  title: () => 'Total general',
+  cover: d => { const t = C.totals(d.ops); return coverNum(eur(t.benef), 'de beneficio desde el principio', `${t.n} operaci${t.n === 1 ? 'ón' : 'ones'} en ${d.months.size} mes${d.months.size === 1 ? '' : 'es'}`); },
   shell: () => `
-    <div class="sec-h"><div><h2>Total general</h2><p>Resultados acumulados de todos los meses y años registrados.</p></div></div>
     <section class="kpis" id="tK1"></section>
     <section class="kpis" id="tK2"></section>
     <div class="charts even">
       <div class="panel chart"><div class="chart-h"><h3>Evolución del negocio</h3><span id="tRange"></span></div>${legend(['fact', 'cost', 'ben'])}<div class="plot" id="cEvo"></div></div>
       <div class="panel chart"><div class="chart-h"><h3>Beneficio acumulado</h3><span>Desde el primer registro</span></div><div class="plot" id="cCum"></div></div>
     </div>
-    <section class="panel"><div class="toolbar"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Desglose anual</h3></div><div class="table-wrap cardify" id="tYears"></div></section>
-    <section class="panel"><div class="toolbar"><div class="row" style="justify-content:space-between"><div class="chart-h"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Desglose mensual</h3><span>Los 12 meses · pulsa uno para verlo en detalle</span></div><div class="yearbar"><button class="icon-btn" type="button" data-tyear="-1" aria-label="Año anterior">${ICON.left}</button><b id="tMYear"></b><button class="icon-btn" type="button" data-tyear="1" aria-label="Año siguiente">${ICON.right}</button></div></div></div><div class="table-wrap cardify" id="tMonths"></div></section>
+    <section class="panel"><div class="toolbar"><h3>Desglose anual</h3></div><div class="table-wrap cardify" id="tYears"></div></section>
+    <section class="panel"><div class="toolbar"><div class="row" style="justify-content:space-between"><div class="chart-h"><h3>Desglose mensual</h3><span>Los 12 meses · pulsa uno para verlo en detalle</span></div><div class="yearbar"><button class="icon-btn" type="button" data-tyear="-1" aria-label="Año anterior">${ICON.left}</button><b id="tMYear"></b><button class="icon-btn" type="button" data-tyear="1" aria-label="Año siguiente">${ICON.right}</button></div></div></div><div class="table-wrap cardify" id="tMonths"></div></section>
     <section class="panel">
       <div class="toolbar">
-        <div class="row" style="justify-content:space-between"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Todas las operaciones</h3>${actSwitch('tAct', S.totF.act)}</div>
+        <div class="row" style="justify-content:space-between"><h3>Todas las operaciones</h3>${actSwitch('tAct', S.totF.act)}</div>
         <div class="row">
           <div class="search">${ICON.search}<label class="sr" for="tq">Buscar</label><input id="tq" class="field" type="search" placeholder="Buscar cliente, modelo, IMEI o fecha" autocomplete="off" value="${esc(S.totF.q)}"></div>
           <label class="ctl">Año<select id="tYear" class="field"></select></label>
@@ -1543,15 +1698,16 @@ VIEWS.total = {
   update(root, d) {
     const F = S.totF;
     const t = C.totals(d.ops);
+    // El beneficio total va en la portada; aquí, de dónde sale.
+    const parte = x => t.benef > 0 && x > 0 ? ` · ${Math.round(x / (Math.max(0, t.repBenef) + Math.max(0, t.movBenef)) * 100)} % del beneficio` : '';
     $('#tK1', root).innerHTML =
-      kpi({ label: 'Beneficio acumulado', value: eur(t.benef), icon: ICON.trend, tone: 'g', cls: 'hero' + (t.benef < 0 ? ' neg' : ''), sub: `Reparaciones ${esc(eur(t.repBenef))} · móviles ${esc(eur(t.movBenef))}` })
-      + kpi({ label: 'Facturación acumulada', value: eur(t.fact), icon: ICON.euro, tone: 'b', sub: `Cobrado ${esc(eur(t.cobrado))}` })
-      + kpi({ label: 'Costes acumulados', value: eur(t.costes), icon: ICON.cost, tone: 'r' });
+      kpi({ label: 'Facturación acumulada', value: eur(t.fact), k: 'azul', sub: `Cobrado ${esc(eur(t.cobrado))}` })
+      + kpi({ label: 'Costes acumulados', value: eur(t.costes), k: 'rosa', sub: 'Piezas, compras y otros' })
+      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), k: t.pendiente ? 'naranja' : '', sub: t.pendiente ? `Reparaciones ${esc(eur(t.repPend))} · móviles ${esc(eur(t.movPend))}` : 'Todo cobrado' })
+      + kpi({ label: 'Inventario actual', value: String(d.inv.disponibles + d.inv.reservados), sub: `${esc(eur(d.inv.invertido))} invertidos sin vender` });
     $('#tK2', root).innerHTML =
-      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), icon: ICON.wrench, tone: 'v', sub: `${t.repN} reparaciones en total` })
-      + kpi({ label: 'Beneficio de móviles', value: eur(t.movBenef), icon: ICON.phone, tone: 'y', sub: `${t.movN} móviles vendidos en total` })
-      + kpi({ label: 'Inventario actual', value: String(d.inv.disponibles + d.inv.reservados), icon: ICON.box, tone: 'b', sub: `${esc(eur(d.inv.invertido))} invertidos sin vender` })
-      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), icon: ICON.wallet, tone: 'o', sub: `Reparaciones ${esc(eur(t.repPend))} · móviles ${esc(eur(t.movPend))}` });
+      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), k: 'violeta', sub: `${t.repN} reparaciones${parte(t.repBenef)}` })
+      + kpi({ label: 'Beneficio de móviles', value: eur(t.movBenef), k: 'amarillo', sub: `${t.movN} vendidos${parte(t.movBenef)}` });
     const keys = [...d.months.keys()].sort();
     const months = yearMonths(keys);
     const get = k => d.months.get(k) || C.emptyTotals();
@@ -1596,14 +1752,14 @@ VIEWS.total = {
 /* ---------- CALENDARIO ---------- */
 // Colores por tipo: orden fijo de la paleta validada (modo oscuro); «Otro» en gris. Cada tipo lleva siempre su nombre al lado.
 const CAL_TIPOS = {
-  pantalla: ['Pantalla', '#3987e5'], bateria: ['Batería', '#d95926'], carga: ['Conector de carga', '#199e70'], camara: ['Cámara', '#c98500'],
-  trasera: ['Tapa / cristal trasero', '#d55181'], placa: ['Placa / mojado', '#008300'], software: ['Software / desbloqueo', '#9085e9'], otro: ['Otro', '#848d98'],
+  pantalla: ['Pantalla', '#4f9bff'], bateria: ['Batería', '#ff8a5c'], carga: ['Conector de carga', '#2ee0b5'], camara: ['Cámara', '#ffdc45'],
+  trasera: ['Tapa / cristal trasero', '#ff8fcb'], placa: ['Placa / mojado', '#8fd43a'], software: ['Software / desbloqueo', '#a78dff'], otro: ['Otro', '#b9b8c4'],
 };
 const CAL_ESTADO = { pendiente: ['Pendiente', 't-o'], en_proceso: ['En proceso', 't-b'], hecha: ['Hecha', 't-g'] };
 // Qué es la anotación. Las antiguas no tienen clase: son reparaciones.
 const CAL_CLASE = { reparacion: ['Reparación', 'wrench'], entrega: ['Entregar móvil', 'phone'], otro: ['Otra cosa', 'note'] };
 const claseOf = t => CAL_CLASE[t.clase] ? t.clase : 'reparacion';
-const colorOf = t => claseOf(t) === 'reparacion' ? tipoOf(t.tipo)[1] : claseOf(t) === 'entrega' ? '#e9ebee' : '#848d98';
+const colorOf = t => claseOf(t) === 'reparacion' ? tipoOf(t.tipo)[1] : claseOf(t) === 'entrega' ? '#f7f6f3' : '#b9b8c4';
 // «Reparación · Guillermo», o lo que haya escrito si no hay cliente.
 const calTitle = t => { const c = claseOf(t); return t.cliente ? `${CAL_CLASE[c][0]} · ${t.cliente}` : (t.tarea || CAL_CLASE[c][0]); };
 const calSub = t => [t.modelo, t.cliente ? t.tarea : '', claseOf(t) === 'reparacion' && t.tipo && t.tipo !== 'otro' ? tipoOf(t.tipo)[0] : ''].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
@@ -1668,6 +1824,11 @@ function entryHtml(t, { date = false } = {}) {
 }
 
 VIEWS.cal = {
+  title: () => 'Diario',
+  cover: () => {
+    const hoy = todayISO(), n = S.cal.filter(t => t.fecha === hoy && t.estado !== 'hecha').length, late = S.cal.filter(t => t.fecha < hoy && t.estado !== 'hecha').length;
+    return coverNum(String(n), n === 1 ? 'cosa para hoy' : 'cosas para hoy', late ? `${late} sin hacer de días anteriores` : 'Nada atrasado');
+  },
   shell: () => `
     <div class="sec-h"><div><h2 id="cTitle"></h2><p id="cSub"></p></div>
       <div class="row"><div class="seg-switch big" id="cMode">${[['mes', 'Calendario'], ['diario', 'Día a día']].map(([k, l]) => `<button type="button" data-mode="${k}">${l}</button>`).join('')}</div>
@@ -1775,10 +1936,10 @@ VIEWS.cal = {
     const late = tasks.filter(t => t.estado !== 'hecha' && t.fecha < today).length;
     const entregas = all.filter(t => claseOf(t) === 'entrega').length;
     $('#cK', root).innerHTML =
-      kpi({ label: 'Anotaciones del mes', value: String(tasks.length), icon: ICON.cal, tone: 'b', sub: F.tipo ? esc(tipoOf(F.tipo)[0]) : `${entregas} entrega${entregas === 1 ? '' : 's'} de móvil` })
-      + kpi({ label: 'Pendientes', value: String(tasks.length - done), icon: ICON.clock, tone: 'o', sub: late ? `<span class="c-r">${late} de días pasados</span>` : 'Ninguna atrasada' })
-      + kpi({ label: 'Horas planificadas', value: esc(fmtDur(mins) || '0 h'), icon: ICON.wrench, tone: 'v', sub: 'Suma de las que tienen hora de fin' })
-      + kpi({ label: 'Hechas', value: tasks.length ? Math.round(done / tasks.length * 100) + ' %' : '—', icon: ICON.check, tone: 'g', sub: `<span class="prog"><i style="width:${tasks.length ? done / tasks.length * 100 : 0}%"></i></span>` });
+      kpi({ label: 'Anotaciones del mes', value: String(tasks.length), sub: F.tipo ? esc(tipoOf(F.tipo)[0]) : `${entregas} entrega${entregas === 1 ? '' : 's'} de móvil` })
+      + kpi({ label: 'Pendientes', value: String(tasks.length - done), k: late ? 'rojo' : tasks.length - done ? 'naranja' : '', sub: late ? `${late} de días pasados` : 'Ninguna atrasada' })
+      + kpi({ label: 'Horas planificadas', value: esc(fmtDur(mins) || '0 h'), sub: 'Suma de las que tienen hora de fin' })
+      + kpi({ label: 'Hechas', value: tasks.length ? Math.round(done / tasks.length * 100) + ' %' : '—', k: tasks.length ? 'verde' : '', sub: `<span class="prog"><i style="width:${tasks.length ? done / tasks.length * 100 : 0}%"></i></span>` });
     const reps = all.filter(t => claseOf(t) === 'reparacion');
     const count = k => reps.filter(t => t.tipo === k).length;
     $('#cTipos', root).innerHTML = chipsHtml('tipo', Object.entries(CAL_TIPOS).map(([k, [l, c]]) => [k, l, count(k), c]), F.tipo);
@@ -1969,7 +2130,7 @@ async function downloadBackup({ silent = false } = {}) {
     const go = await confirmBox({ title: 'Sin conexión', body: `<p style="margin:0">No he podido comprobar GitHub ahora. ¿Descargo la copia con los datos de este dispositivo?</p>`, ok: 'Descargar igualmente' });
     if (!go) return false;
   }
-  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t) };
+  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t), ...(S.meta ? { meta: S.meta } : {}) };
   const now = new Date();
   download(`almantec-copia-${stamp()}-${pad2(now.getHours())}${pad2(now.getMinutes())}.json`, JSON.stringify(data, null, 2), 'application/json');
   if (!silent) toast(`Copia descargada: ${S.rep.length} reparaciones, ${S.mov.length} móviles y ${S.cal.length} anotaciones`);
@@ -2006,14 +2167,16 @@ function checkBackup(obj) {
       else cal.push({ id: t.id, ...pick(t, CAL_COLS), clase: CAL_CLASE[t.clase] ? t.clase : 'reparacion', tipo: CAL_TIPOS[t.tipo] ? t.tipo : (t.clase && t.clase !== 'reparacion' ? null : 'otro'), ...(t.creado_en ? { creado_en: t.creado_en } : {}) });
     });
   }
-  return { errs, rep, mov, cal };
+  // La meta es opcional: las copias anteriores a diciembre de 2026 no la traen.
+  const me = obj.meta, meta = me && META_MODOS.includes(me.modo) && num(me.importe) && (me.modo !== 'fija' || Number(me.importe) > 0) ? { modo: me.modo, importe: me.importe == null || me.importe === '' ? null : Number(me.importe) } : null;
+  return { errs, rep, mov, cal, meta };
 }
 const sameRow = (a, b, cols) => cols.every(c => String(a[c] ?? '') === String(b[c] ?? '') || (Number(a[c]) === Number(b[c]) && a[c] != null && b[c] != null));
 
 async function restoreFlow(file) {
   let obj;
   try { obj = JSON.parse(await file.text()); } catch { toast('Ese archivo no se puede leer como copia (JSON).', 'err'); return; }
-  const { errs, rep, mov, cal } = checkBackup(obj);
+  const { errs, rep, mov, cal, meta } = checkBackup(obj);
   if (!rep) { toast(errs[0], 'err'); return; }
   await Sync.tick({ force: true });
   const cmp = (incoming, current, cols) => {
@@ -2067,6 +2230,7 @@ async function restoreFlow(file) {
           current.filter(r => !keep.has(r.id)).forEach(r => Sync.write(COLS[kind], r.id, null));
         }
       }
+      if (meta && (meta.modo !== S.meta?.modo || meta.importe !== S.meta?.importe)) Sync.write(...META_KEY.split('/'), { ...meta, actualizado_en: now });
       rebuild();
       const saved = await Sync.flush(30000);
 
@@ -2091,6 +2255,7 @@ async function restoreFlow(file) {
 function gate(html, wide = false) {
   $('#mainTabs').hidden = true; $('#topActions').hidden = true; $('#offlineBar').hidden = true;
   S.ready = false;
+  document.documentElement.dataset.seccion = 'entrar'; $('#coverTitle').textContent = 'Control del negocio'; $('#coverFig').innerHTML = '';
   $('#main').innerHTML = `<div class="gate"><div class="box ${wide ? 'wide' : ''}">${html}</div></div>`;
   renderStatus();
   return $('#main .box');
@@ -2119,6 +2284,7 @@ function bindChrome() {
   });
   $('#btnAddRep').addEventListener('click', () => openRepForm());
   $('#btnAddMov').addEventListener('click', () => openMovForm());
+  $('#coverFig').addEventListener('click', e => { if (e.target.closest('[data-meta]')) openMeta(); });
   $('#syncBadge').addEventListener('click', () => { if (S.ready) openStatus(); });
   const menu = $('#dataMenu'), mb = $('#btnData');
   mb.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; mb.setAttribute('aria-expanded', !menu.hidden); });

@@ -57,6 +57,12 @@ Ese archivo tiene nombres de clientes: no lo subas al repositorio.
 
 La app avisa con **«Renueva el acceso a GitHub»**. Crea un token nuevo con los mismos pasos del apartado 2 y pégalo. Los datos no se tocan.
 
+## Progreso del mes y meta
+
+El **Dashboard** abre con la gráfica del mes: la línea gruesa es el beneficio que llevas día a día, la fina es el mes anterior, la discontinua es la **meta** y la de puntos es dónde acabarías si sigues al mismo ritmo. Debajo pone lo que falta, cuánto hay que ganar cada día hasta fin de mes y lo que hay a medias. Toca un día de la gráfica para ver sus cifras.
+
+Con **Cambiar** eliges la meta: igualar el mes anterior (cambia sola cada mes), igualar tu mejor mes o una cantidad fija. Se guarda cifrada con el resto de datos, la ven todos los dispositivos y entra en la copia de seguridad.
+
 ## Diario
 
 La pestaña **Diario** abre el **calendario del mes** con todos los días a la vez. Cada día se colorea solo: **verde** si está todo hecho, **naranja** si queda algo pendiente o ya pasó la hora sin marcarlo, y **rojo** si el día terminó con algo sin hacer. Toca un día para ver lo anotado al lado (o debajo en el móvil) y toca una anotación para cambiarla. Con **Día a día** lo ves como lista: hoy y los días siguientes. **Anotar** sirve para apuntar una reparación, un móvil que entregar u otra cosa, con cliente y hora; el círculo lo marca como hecho. Desde una reparación anotada, **Pasar a reparaciones** abre la reparación ya rellenada. Todo se guarda cifrado y entra en la copia de seguridad.
