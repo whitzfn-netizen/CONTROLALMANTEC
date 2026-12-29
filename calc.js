@@ -194,7 +194,55 @@
     };
   }
 
-  const api = { forecast, cents, eur, monthOf, repOp, movOp, operations, totals, byMonth, byYear, monthRange, lastMonths, inventory, purchasesByMonth, emptyTotals, daysIn, goalFor, cumByDay, progress };
+  /* ---------- Para ver de un vistazo ---------- */
+  const plain = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  // Tipo de reparación a partir de lo que se escribe en ella. El orden importa: «cámara trasera» es cámara, no tapa.
+  const TIPOS = [
+    ['Cámaras', /camara|lente/], ['Tapas y cristal trasero', /tapa|traser|carcasa|chasis/], ['Baterías', /bater/],
+    ['Conector de carga', /carga|conector|puerto|usb|lightning/], ['Pantallas', /pantalla|display|lcd|oled|tactil|cristal|vidrio/],
+    ['Placa y mojados', /placa|mojad|agua|humedad|soldad/], ['Software y desbloqueos', /software|desbloq|icloud|formate|actualiz|sistema|liberar|cuenta/],
+    ['Audio', /auricular|altavoz|micro|sonido|vibra/],
+  ];
+  function repKind(texto) {
+    const t = plain(texto).trim();
+    if (!t) return 'Sin detallar';
+    return (TIPOS.find(([, re]) => re.test(t)) || ['Otras reparaciones'])[0];
+  }
+  // Qué deja más beneficio: la venta de móviles y cada tipo de reparación, de más a menos («Sin detallar» al final).
+  function ranking(ops) {
+    const map = new Map();
+    for (const o of ops) {
+      const k = o.kind === 'mov' ? 'Venta de móviles' : repKind(o.desc);
+      const e = map.get(k) || { nombre: k, kind: o.kind, n: 0, benef: 0 };
+      e.n++; e.benef += o.benef; map.set(k, e);
+    }
+    const last = e => (e.nombre === 'Sin detallar' ? 1 : 0);
+    return [...map.values()].sort((a, b) => last(a) - last(b) || b.benef - a.benef);
+  }
+  // Los hitos crecen 1.000, 2.500, 5.000, 10.000, 25.000… (en céntimos).
+  function nextMilestone(total) {
+    for (let base = 100000; base < 1e13; base *= 10) for (const m of [1, 2.5, 5, 7.5]) if (base * m > total) return base * m;
+    return 0;
+  }
+  // Beneficio acumulado desde el principio: un punto por cada día con operaciones.
+  function growth(ops) {
+    const day = new Map();
+    for (const o of ops) if (o.fecha) day.set(o.fecha, (day.get(o.fecha) || 0) + o.benef);
+    let acc = 0;
+    return [...day.keys()].sort().map(fecha => ({ fecha, total: (acc += day.get(fecha)) }));
+  }
+  // Récords: mejor mes, mejor día, la reparación y la venta que más dejaron, y las medias.
+  function records(ops, months) {
+    const best = (list, f) => list.reduce((a, x) => (a === null || f(x) > f(a) ? x : a), null);
+    const day = new Map();
+    for (const o of ops) if (o.fecha) { const e = day.get(o.fecha) || { fecha: o.fecha, benef: 0, n: 0 }; e.benef += o.benef; e.n++; day.set(o.fecha, e); }
+    const reps = ops.filter(o => o.kind === 'rep'), movs = ops.filter(o => o.kind === 'mov');
+    const mean = l => (l.length ? Math.round(l.reduce((a, o) => a + o.benef, 0) / l.length) : 0);
+    const mk = best([...months.keys()].sort(), k => months.get(k).benef);
+    return { mes: mk ? { mes: mk, benef: months.get(mk).benef } : null, dia: best([...day.values()], e => e.benef), rep: best(reps, o => o.benef), mov: best(movs, o => o.benef), mediaRep: mean(reps), mediaMov: mean(movs), nRep: reps.length, nMov: movs.length };
+  }
+
+  const api = { repKind, ranking, nextMilestone, growth, records, forecast, cents, eur, monthOf, repOp, movOp, operations, totals, byMonth, byYear, monthRange, lastMonths, inventory, purchasesByMonth, emptyTotals, daysIn, goalFor, cumByDay, progress };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Calc = api;
 })(typeof window !== 'undefined' ? window : globalThis);
