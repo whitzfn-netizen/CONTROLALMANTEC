@@ -553,6 +553,8 @@ const CAL_COLS = ['fecha', 'hora_inicio', 'hora_fin', 'clase', 'tipo', 'tarea', 
 const MOV_COLS = ['fecha_compra', 'fecha_venta', 'marca', 'modelo', 'imei', 'precio_compra', 'costes_adicionales', 'precio_venta', 'estado', 'fecha_cobro', 'notas'];
 const listOf = kind => kind;
 const money2 = c => Math.round(c) / 100;
+// Debajo de «Pagado»: en efectivo, por Bizum…
+const como = (r, pagado) => { const c = pagado && fiscal.como(r.id); return c ? `<span class="sub2 como">${esc(c)}</span>` : ''; };
 
 // El beneficio no se guarda: siempre se calcula de los importes, así nunca puede quedar desfasado.
 function withProfit(kind, d) {
@@ -645,7 +647,7 @@ function openChangeKey() {
 
 /* ---------- Guardar, editar y borrar ---------- */
 // Escribe en el dispositivo y espera a que GitHub lo confirme. saved=false: quedó en el dispositivo, se subirá al volver la red.
-async function saveRecord(kind, values, { id, newId, prevT }) {
+async function saveRecord(kind, values, { id, newId, prevT, junto }) {
   const col = COLS[kind];
   const rid = id || newId;
   if (id) {
@@ -658,6 +660,7 @@ async function saveRecord(kind, values, { id, newId, prevT }) {
   const prev = Sync.docs[col + '/' + rid]?.d;
   const data = { ...(prev || {}), ...values, creado_en: prev?.creado_en || now, actualizado_en: now };
   Sync.write(col, rid, data);
+  junto?.(rid); // lo que va con el registro en otro sitio, p. ej. cómo se ha cobrado: sube en la misma vez
   rebuild();
   const saved = await Sync.flush();
   rebuild();
@@ -667,6 +670,7 @@ const savedToast = (saved, okMsg) => saved ? toast(okMsg + ' y subido a GitHub')
 
 async function deleteRecord(kind, rec) {
   Sync.write(COLS[kind], rec.id, null);
+  if (kind === 'rep' || kind === 'mov') fiscal.guardaCobro(rec.id, null);
   rebuild(); render();
   savedToast(await Sync.flush(), 'Eliminado');
 }
@@ -692,8 +696,11 @@ async function askDelete(kind, id) {
 async function markPaid(kind, id) {
   const rec = S[listOf(kind)].find(r => r.id === id);
   if (!rec) return;
+  const total = C.cents(kind === 'rep' ? rec.facturado : rec.precio_venta);
+  const como = total ? await fiscal.preguntaCobro({ quien: kind === 'rep' ? `${rec.cliente}, ${rec.modelo}` : `${rec.marca} ${rec.modelo}`, total }) : null;
+  if (como === undefined) return; // ha cerrado sin elegir: no se marca nada
   const values = kind === 'rep' ? { estado_pago: 'pagado', fecha_pago: todayISO() } : { fecha_cobro: todayISO() };
-  const res = await saveRecord(kind, values, { id, prevT: rec._t });
+  const res = await saveRecord(kind, values, { id, prevT: rec._t, junto: x => fiscal.guardaCobro(x, como) });
   if (!res.ok) { toast(res.deleted ? 'Ese registro lo acaba de borrar otra persona.' : 'Otra persona acaba de cambiar este registro. Ya ves su versión: vuelve a intentarlo.', 'err'); render(); return; }
   render();
   savedToast(res.saved, 'Marcado como cobrado');
@@ -722,7 +729,7 @@ function formMeta(rec) {
   return rec.actualizado_en ? `Última modificación: ${esc(fmtDateTime(rec.actualizado_en))}` : '';
 }
 
-async function submitForm({ kind, form, rec, newId, values, dupCheck, after }) {
+async function submitForm({ kind, form, rec, newId, values, dupCheck, after, junto }) {
   const btn = form.closest('.modal').querySelector('[data-save]');
   if (btn.disabled) return;
   if (!rec && dupCheck) {
@@ -737,7 +744,7 @@ async function submitForm({ kind, form, rec, newId, values, dupCheck, after }) {
   btn.innerHTML = '<span class="spin"></span> Guardando…';
   const entry = layerStack.at(-1); if (entry) entry.busy = true;
   try {
-    const res = await saveRecord(kind, values, { id: rec?.id, newId, prevT: rec?._t });
+    const res = await saveRecord(kind, values, { id: rec?.id, newId, prevT: rec?._t, junto });
     if (!res.ok) {
       if (entry) entry.busy = false;
       render();
@@ -787,6 +794,7 @@ function openRepForm(rec, pre = {}) {
       <div class="grid2">
         <div class="fg"><span class="lbl">Estado del pago</span>${segHtml('estado_pago', REP_PAGO, r.estado_pago, ['r', 'g'])}</div>
         <div class="fg" id="fgFechaPago">${textField('fecha_pago', 'Fecha de cobro', r.fecha_pago || todayISO(), { type: 'date' }).replace(/^\s*<div class="fg">|<\/div>\s*$/g, '')}</div>
+        ${fiscal.campoCobro(rec?.id)}
         <div class="fg full"><label for="f-notas">Notas <span class="opt">(opcional)</span></label><textarea class="field" id="f-notas" name="notas" rows="2">${esc(r.notas || '')}</textarea></div>
       </div>
       <datalist id="dl-clientes">${[...new Set(S.rep.map(x => x.cliente))].slice(0, 300).map(v => `<option value="${esc(v)}">`).join('')}</datalist>
@@ -805,6 +813,7 @@ function openRepForm(rec, pre = {}) {
   form.addEventListener('input', preview);
   form.addEventListener('change', preview);
   preview();
+  const cobro = fiscal.ataCobro(form, { pagado: () => form.elements.estado_pago.value === 'pagado', total: () => C.cents(parseMoney(val('facturado')) || 0) });
   m.querySelector('[data-del]')?.addEventListener('click', () => { closeLayer(); askDelete('rep', rec.id); });
   const save = () => {
     let bad = false;
@@ -826,9 +835,10 @@ function openRepForm(rec, pre = {}) {
     v.fecha_pago = v.estado_pago === 'pagado' ? (val('fecha_pago') || todayISO()) : null;
     if (v.fecha_pago) err('fecha_pago', validDate(v.fecha_pago) ? '' : 'Fecha no válida');
     v.notas = val('notas').trim() || null;
+    const como = cobro(); if (como === undefined) bad = true;
     if (bad) { form.querySelector('.fg.bad .field')?.focus(); return; }
     submitForm({
-      kind: 'rep', form, rec, newId, values: v,
+      kind: 'rep', form, rec, newId, values: v, junto: id => fiscal.guardaCobro(id, como),
       dupCheck: x => {
         const d = S.rep.find(o => o.fecha === x.fecha && norm(o.cliente) === norm(x.cliente) && norm(o.modelo) === norm(x.modelo) && Number(o.facturado) === x.facturado);
         return d ? `Ya hay una reparación de <b>${esc(d.cliente)}</b> (${esc(d.modelo)}) el ${esc(fmtDate(d.fecha))} por ${esc(eurN(d.facturado))}.` : '';
@@ -872,6 +882,7 @@ function openMovForm(rec) {
             <input class="field" type="date" name="fecha_cobro" id="f-fecha_cobro" aria-label="Fecha de cobro" value="${esc(r.fecha_cobro || r.fecha_venta || todayISO())}"><span class="err"></span>
           </div>
         </div>
+        ${fiscal.campoCobro(rec?.id)}
       </div>
       <div class="preview" id="pv"></div>
       <div class="fg full"><label for="f-notas">Notas <span class="opt">(opcional)</span></label><textarea class="field" id="f-notas" name="notas" rows="2">${esc(r.notas || '')}</textarea></div>
@@ -897,6 +908,7 @@ function openMovForm(rec) {
   form.addEventListener('input', preview);
   form.addEventListener('change', preview);
   preview();
+  const cobro = fiscal.ataCobro(form, { pagado: () => form.elements.estado.value === 'vendido' && form.elements.cobrado.checked, total: () => C.cents(parseMoney(val('precio_venta')) || 0) });
   m.querySelector('[data-del]')?.addEventListener('click', () => { closeLayer(); askDelete('mov', rec.id); });
   const save = () => {
     let bad = false;
@@ -929,9 +941,10 @@ function openMovForm(rec) {
       v.precio_venta = pv === null || isNaN(pv) ? (rec?.precio_venta ?? null) : pv;
     }
     v.notas = val('notas').trim() || null;
+    const como = cobro(); if (como === undefined) bad = true;
     if (bad) { form.querySelector('.fg.bad .field')?.focus(); return; }
     submitForm({
-      kind: 'mov', form, rec, newId, values: v,
+      kind: 'mov', form, rec, newId, values: v, junto: id => fiscal.guardaCobro(id, como),
       dupCheck: x => {
         const byImei = x.imei && S.mov.find(o => o.imei && norm(o.imei).replace(/\s/g, '') === norm(x.imei).replace(/\s/g, ''));
         if (byImei) return `Ya hay un móvil con ese IMEI/número de serie: <b>${esc(byImei.marca)} ${esc(byImei.modelo)}</b>, comprado el ${esc(fmtDate(byImei.fecha_compra))} (${esc(MOV_ESTADO[byImei.estado]?.[0] || byImei.estado)}).`;
@@ -1608,7 +1621,7 @@ VIEWS.rep = {
         <td class="r" data-label="Costes"><span class="${amtCls(o.costes)}" title="Pieza ${esc(eur(o.costeBase))} · otros ${esc(eur(o.otros))}">${eur(o.costes)}</span></td>
         <td class="r" data-label="${r.estado === 'finalizada' ? 'Beneficio' : 'Beneficio previsto'}">${r.estado === 'finalizada' ? `<span class="${o.benef < 0 ? 'amt neg' : 'amt pos'}">${eur(o.benef)}</span>` : `<span class="amt zero" title="Aún sin finalizar: no cuenta en las cifras">${eur(o.benef)} prev.</span>`}</td>
         <td data-label="Estado">${pill(REP_ESTADO, r.estado)}</td>
-        <td data-label="Pago">${pill(REP_PAGO, r.estado_pago)}</td>
+        <td data-label="Pago">${pill(REP_PAGO, r.estado_pago)}${como(r, r.estado_pago === 'pagado')}</td>
         <td class="c-acts"><div class="acts">${r.estado_pago !== 'pagado' ? `<button class="btn sm ghost" type="button" data-pay="${r.id}" title="Marcar como pagado hoy">${ICON.check}Cobrado</button>` : ''}<button class="icon-btn sm" type="button" aria-label="Editar">${ICON.edit}</button><button class="icon-btn sm del" type="button" data-del="${r.id}" aria-label="Eliminar">${ICON.del}</button></div></td></tr>`;
       }).join('')}</tbody>
       <tfoot><tr><td colspan="3" data-label="">Total finalizadas (${tot.repN})</td><td class="r" data-label="Facturado"><span class="amt">${eur(tot.fact)}</span></td><td class="r" data-label="Costes"><span class="amt">${eur(tot.costes)}</span></td><td class="r" data-label="Beneficio"><span class="amt pos">${eur(tot.benef)}</span></td><td colspan="3" class="blank"></td></tr></tfoot></table>
@@ -1713,7 +1726,7 @@ VIEWS.mov = {
         <td class="r ${m.precio_venta == null ? 'blank' : ''}" data-label="${isSold ? 'Precio venta' : 'Precio acordado'}">${m.precio_venta == null ? '<span class="amt zero">—</span>' : `<span class="amt ${isSold ? '' : 'zero'}">${eurN(m.precio_venta)}</span>`}</td>
         <td class="r" data-label="Beneficio">${isSold ? `<span class="${Number(m.beneficio) < 0 ? 'amt neg' : 'amt pos'}">${eurN(m.beneficio)}</span>` : '<span class="amt zero" title="Sin vender: inventario">Inventario</span>'}</td>
         <td data-label="Estado">${pill(MOV_ESTADO, m.estado)}</td>
-        <td data-label="Cobro">${isSold ? (m.fecha_cobro ? `<span class="pill t-g" title="Cobrado el ${esc(fmtDate(m.fecha_cobro))}">Cobrado</span>` : '<span class="pill t-r">Sin cobrar</span>') : '<span class="muted">—</span>'}</td>
+        <td data-label="Cobro">${isSold ? (m.fecha_cobro ? `<span class="pill t-g" title="Cobrado el ${esc(fmtDate(m.fecha_cobro))}">Cobrado</span>${como(m, true)}` : '<span class="pill t-r">Sin cobrar</span>') : '<span class="muted">—</span>'}</td>
         <td class="c-acts"><div class="acts">${isSold && !m.fecha_cobro ? `<button class="btn sm ghost" type="button" data-pay="${m.id}">${ICON.check}Cobrado</button>` : ''}<button class="icon-btn sm" type="button" aria-label="Editar">${ICON.edit}</button><button class="icon-btn sm del" type="button" data-del="${m.id}" aria-label="Eliminar">${ICON.del}</button></div></td></tr>`;
       }).join('')}</tbody>
       <tfoot><tr><td colspan="2" data-label="">Total (${rows.length})</td><td class="r" data-label="Coste"><span class="amt">${eur(tc)}</span></td><td class="blank"></td><td class="r" data-label="Ventas"><span class="amt">${eur(ts.fact)}</span></td><td class="r" data-label="Beneficio"><span class="amt pos">${eur(ts.benef)}</span></td><td colspan="3" class="blank"></td></tr></tfoot></table>
@@ -2541,7 +2554,7 @@ VIEWS.div = ideas.view;
 
 /* ---------- Fiscal y Hacienda (fiscal.js e impuestos.js) ---------- */
 const fiscal = window.Fiscal({ S, Sync, $, $$, esc, ICON, toast, openLayer, closeLayer, confirmBox, coverNum, render, rebuild, uuid, todayISO, fmtDate, textField, moneyField, segHtml, parseMoney,
-  fgErr, formMeta, submitForm, savedToast, openCalForm, validDate, eur, csvNum, saveCsv, download, showTab, derived, big, emptyBox, stamp });
+  fgErr, formMeta, submitForm, savedToast, openCalForm, openRecord, validDate, eur, csvNum, saveCsv, download, showTab, derived, big, emptyBox, stamp });
 VIEWS.fis = fiscal.view;
 
 /* ---------- Arranque ---------- */

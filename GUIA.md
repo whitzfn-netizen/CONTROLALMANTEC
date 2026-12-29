@@ -103,9 +103,13 @@ Empieza por **Cómo estás dado de alta**. Son unas pocas preguntas y casi todas
 
 - **Lo que toca:** la próxima fecha, lo que hay que presentar ese día, lo que falta por meter del trimestre y cuánto conviene apartar.
 - **Facturas y gastos:** todo lo que paga la tienda. **Repetir** apunta la misma con la fecha del mes siguiente. Abajo, a quién le compraste cada móvil: de eso depende el IVA. **Todo el trimestre para la gestoría** descarga un archivo que se abre en Excel.
+- **Posibles rellenos:** gastos de la tienda que se suelen olvidar. **Apuntar** abre la factura ya preparada y **No me toca** lo quita de la lista. Arriba ves cuánto menos pagas gracias a las facturas apuntadas. Solo valen los que has pagado de verdad y con factura a tu nombre.
+- **Cobros:** lo que ya te han pagado cada mes, con el **efectivo** por un lado y la **transferencia, el Bizum** y la tarjeta por otro.
 - **Calendario:** el año entero. **Avisos para el móvil** descarga las fechas para tu calendario, con aviso 7 días y 1 día antes.
 - **Qué meter en cada modelo:** qué necesita cada uno, con tus cifras ya puestas y el enlace a la web de Hacienda.
 - **Guía y dudas:** los papeles que hay que tener, lo que cambia en 2027 y las preguntas para tu gestor.
+
+Al pulsar **Cobrado** en una reparación o en un móvil, la app pregunta cómo te han pagado: con un toque queda apuntado y marcado. Si te pagaron de dos maneras, pon cuánto fue en efectivo. También se puede decir en el formulario. Lo que ya estaba cobrado sale en Cobros como **Sin decir cómo**: dilo uno a uno, o usa **Poner todos de una vez**. Desde 1.000 € una tienda no puede cobrar en efectivo, ni una parte: si pones uno así, la app avisa.
 
 Cuando presentes un modelo, pulsa **Marcar presentado** y pon lo que salió en el justificante. Si uno no va contigo, **No me toca**.
 

@@ -6,23 +6,25 @@
      presentaciones/<id>    cada modelo ya presentado, p. ej. 2026-4T-303: fecha, resultado e importe
      movfis/<móvil>         a quién se le compró cada móvil (el móvil en sí no se toca)
      repasos/<trimestre>    lo que se marca a mano en «Qué falta por meter»
-     ajustes/fiscal         cómo está dada de alta la tienda */
+     cobros/<registro>      cómo pagó el cliente esa reparación, ese móvil o esa venta (el registro en sí no se toca)
+     ajustes/fiscal         cómo está dada de alta la tienda
+     ajustes/rellenos       los «Posibles rellenos» que ha quitado de la lista */
 (() => {
 'use strict';
 const I = window.Impuestos;
-const { MODELOS, CAT, TIPO, cents } = I;
+const { MODELOS, CAT, TIPO, RELLENOS, COMO, BANCO, cents } = I;
 
 window.Fiscal = app => {
   const { S, Sync, $, $$, esc, ICON, toast, openLayer, closeLayer, confirmBox, coverNum, render, rebuild, uuid, todayISO, fmtDate, textField, moneyField, segHtml, parseMoney,
-    fgErr, formMeta, submitForm, savedToast, openCalForm, validDate, eur, csvNum, saveCsv, download, showTab, derived, big, emptyBox, stamp } = app;
+    fgErr, formMeta, submitForm, savedToast, openCalForm, openRecord, validDate, eur, csvNum, saveCsv, download, showTab, derived, big, emptyBox, stamp } = app;
 
-  const COL = ['facturas', 'presentaciones', 'movfis', 'repasos'], KEY = 'ajustes/fiscal';
+  const COL = ['facturas', 'presentaciones', 'movfis', 'repasos', 'cobros'], KEY = 'ajustes/fiscal', KEY_R = 'ajustes/rellenos';
   const RES = { pagar: ['A pagar', 't-o'], compensar: ['A compensar', 't-b'], devolver: ['Me lo devuelven', 't-g'], cero: ['Salió cero', 't-n'], notoca: ['No me tocaba', 't-n'] };
   const ORIGEN = { particular: ['A un particular', 't-n'], proveedor: ['A un proveedor, con IVA', 't-n'], rebu: ['A una tienda, como usado', 't-n'] };
-  const VISTAS = [['ahora', 'Lo que toca'], ['facturas', 'Facturas y gastos'], ['calendario', 'Calendario'], ['modelos', 'Qué meter en cada modelo'], ['guia', 'Guía y dudas']];
+  const VISTAS = [['ahora', 'Lo que toca'], ['facturas', 'Facturas y gastos'], ['rellenos', 'Posibles rellenos'], ['cobros', 'Cobros'], ['calendario', 'Calendario'], ['modelos', 'Qué meter en cada modelo'], ['guia', 'Guía y dudas']];
   const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'], DIA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-  const F = S.fisF = { v: 'ahora', q: null, y: null, cat: '', todos: false };
-  let H = {}, perfil = { ...I.PERFIL }, guardado = false, desde = todayISO();
+  const F = S.fisF = { v: 'ahora', q: null, y: null, m: null, cat: '', todos: false, ver: {} };
+  let H = {}, fuera = [], perfil = { ...I.PERFIL }, guardado = false, desde = todayISO();
   Object.assign(S, { fac: [], fiscal: null });
 
   const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`, may = s => s[0].toUpperCase() + s.slice(1);
@@ -35,12 +37,13 @@ window.Fiscal = app => {
   /* ---------- Datos ---------- */
   const SN = v => v === 1 || v === 0 ? v : null, uno = (v, l, x) => l.includes(v) ? v : x;
   const limpiaPerfil = d => ({ forma: uno(d?.forma, ['autonomo', 'sociedad'], 'autonomo'), irpf: uno(d?.irpf, ['directa', 'modulos', 'nose'], 'nose'), nuevos: uno(d?.nuevos, ['recargo', 'general', 'nose'], 'nose'), local: SN(d?.local), gente: SN(d?.gente), ue: SN(d?.ue), isp: SN(d?.isp), gestoria: SN(d?.gestoria), anual: d?.anual === 1 ? 1 : 0 });
+  const limpiaFuera = d => Array.isArray(d?.no) ? d.no.filter(k => RELLENOS.some(r => r.k === k)) : [];
   function reune(docs) {
-    H = { hechos: {}, origen: {}, marcas: {} }; const fac = []; let p = null;
+    H = { hechos: {}, origen: {}, marcas: {}, como: {} }; fuera = []; const fac = []; let p = null;
     for (const [k, v] of Object.entries(docs)) {
       if (v.x || !v.d) continue;
       const i = k.indexOf('/'), c = k.slice(0, i), id = k.slice(i + 1);
-      if (c === 'facturas') fac.push({ ...v.d, id, _t: v.t }); else if (c === 'presentaciones') H.hechos[id] = v.d; else if (c === 'movfis') H.origen[id] = v.d.origen; else if (c === 'repasos') H.marcas[id] = v.d; else if (k === KEY) p = v.d;
+      if (c === 'facturas') fac.push({ ...v.d, id, _t: v.t }); else if (c === 'presentaciones') H.hechos[id] = v.d; else if (c === 'movfis') H.origen[id] = v.d.origen; else if (c === 'repasos') H.marcas[id] = v.d; else if (c === 'cobros') H.como[id] = v.d; else if (k === KEY) p = v.d; else if (k === KEY_R) fuera = limpiaFuera(v.d);
     }
     S.fac = fac.sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : (a.creado_en || '') < (b.creado_en || '') ? 1 : -1);
     guardado = !!p; perfil = limpiaPerfil(p); desde = p && validDate(p.desde) ? p.desde : todayISO(); S.fiscal = p ? { ...perfil, desde } : null;
@@ -169,9 +172,133 @@ window.Fiscal = app => {
     return `<section class="fs-cu"><div class="fs-cuh"><div><h2>Facturas y gastos</h2><p>Todo lo que paga la tienda: proveedores, alquiler, luz, cuota, gestoría…</p></div>${pasoQ(k)}</div>
       <div class="fs-ba"><button type="button" class="btn primary" data-fv="nueva">${ICON.plus}Apuntar factura o gasto</button><button type="button" class="btn" data-fv="venta">${ICON.plus}Otra venta</button>${l.length || c.rep.n || c.usado.n ? `<button type="button" class="btn" data-fv="csv">${ICON.down}Todo el trimestre para la gestoría</button>` : ''}</div>
       ${cats.length ? `<div class="fs-ca">${cats.map(([a, x], i) => `<button type="button" data-fv="cat" data-c="${a}" aria-pressed="${F.cat === a}" style="--w:${Math.max(2, x.total / top * 100).toFixed(1)}%;--i:${i}"><span>${esc(CAT[a].n)}<small>${x.n}</small></span><i></i><b>${eur(x.total)}</b></button>`).join('')}</div>` : ''}
-      ${v.length ? `<div class="table-wrap cardify"><table class="fs-t"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Qué es</th><th class="r">Base</th><th class="r">IVA</th><th class="r">Total</th><th class="r"><span class="sr">Acciones</span></th></tr></thead><tbody>${v.map(f => `<tr class="click" data-fv="edita" data-id="${esc(f.id)}"><td class="date" data-label="Fecha">${fmtDate(f.fecha)}</td><td class="c-main"><span class="nm">${esc(f.proveedor || f.concepto || nomCat(f))}</span><span class="sub2">${esc([f.numero && 'N.º ' + f.numero, f.proveedor && f.concepto].filter(Boolean).join(' · '))}</span></td><td class="c-wide" data-label="Qué es"><span class="pill ${f.clase === 'ingreso' ? 't-g' : 't-n'}">${esc(nomCat(f))}</span></td><td class="r" data-label="Base"><span class="amt">${eur(cents(f.base))}</span></td><td class="r" data-label="IVA"><span class="amt${cents(f.cuota) ? '' : ' zero'}">${eur(cents(f.cuota) + cents(f.recargo))}</span></td><td class="r" data-label="Total"><span class="amt">${f.clase === 'ingreso' ? '+ ' : ''}${eur(totalF(f) - cents(f.retencion))}</span></td><td class="c-acts"><div class="acts"><button type="button" class="btn sm ghost" data-fv="repite" data-id="${esc(f.id)}" title="Apuntar otra igual con la fecha del mes siguiente">${ICON.redo}Repetir</button><button type="button" class="icon-btn sm" data-fv="edita" data-id="${esc(f.id)}" aria-label="Editar">${ICON.edit}</button><button type="button" class="icon-btn sm del" data-fv="borra" data-id="${esc(f.id)}" aria-label="Eliminar">${ICON.del}</button></div></td></tr>`).join('')}</tbody></table></div><p class="fs-sum">${pl(g.length, 'gasto', 'gastos')} por <b>${eur(sum)}</b>. IVA que te restas: <b>${eur(c.deducible)}</b></p>`
+      ${v.length ? `<div class="table-wrap cardify"><table class="fs-t"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Qué es</th><th class="r">Base</th><th class="r">IVA</th><th class="r">Total</th><th class="r"><span class="sr">Acciones</span></th></tr></thead><tbody>${v.map(f => `<tr class="click" data-fv="edita" data-id="${esc(f.id)}"><td class="date" data-label="Fecha">${fmtDate(f.fecha)}</td><td class="c-main"><span class="nm">${esc(f.proveedor || f.concepto || nomCat(f))}</span><span class="sub2">${esc([f.numero && 'N.º ' + f.numero, f.proveedor && f.concepto, RELLENOS.find(r => r.k === f.relleno)?.corto].filter(Boolean).join(' · '))}</span></td><td class="c-wide" data-label="Qué es"><span class="pill ${f.clase === 'ingreso' ? 't-g' : 't-n'}">${esc(nomCat(f))}</span></td><td class="r" data-label="Base"><span class="amt">${eur(cents(f.base))}</span></td><td class="r" data-label="IVA"><span class="amt${cents(f.cuota) ? '' : ' zero'}">${eur(cents(f.cuota) + cents(f.recargo))}</span></td><td class="r" data-label="Total"><span class="amt">${f.clase === 'ingreso' ? '+ ' : ''}${eur(totalF(f) - cents(f.retencion))}</span></td><td class="c-acts"><div class="acts"><button type="button" class="btn sm ghost" data-fv="repite" data-id="${esc(f.id)}" title="Apuntar otra igual con la fecha del mes siguiente">${ICON.redo}Repetir</button><button type="button" class="icon-btn sm" data-fv="edita" data-id="${esc(f.id)}" aria-label="Editar">${ICON.edit}</button><button type="button" class="icon-btn sm del" data-fv="borra" data-id="${esc(f.id)}" aria-label="Eliminar">${ICON.del}</button></div></td></tr>`).join('')}</tbody></table></div><p class="fs-sum">${pl(g.length, 'gasto', 'gastos')} por <b>${eur(sum)}</b>. IVA que te restas: <b>${eur(c.deducible)}</b></p>`
       : F.cat ? '<p class="fs-p">Nada de ese tipo en este trimestre.</p>' : emptyBox('Ninguna factura en este trimestre', 'Empieza por las de piezas y la cuota de autónomos. Con «Repetir» las que son iguales cada mes se apuntan en un momento.')}</section>
       ${movilesHtml(k)}`;
+  }
+
+  /* ---------- Posibles rellenos ---------- */
+  /** Lo que ya bajan las facturas apuntadas: la cuenta del trimestre sin ellas menos la cuenta con ellas. */
+  function ahorro(k) {
+    const con = tri(k), sin = I.trimestre({ ops: derived().ops, facturas: S.fac.filter(f => f.clase === 'ingreso'), origen: H.origen, perfil, hechos: H.hechos, ...deQ(k) });
+    return Math.max(0, (sin.iva?.resultado || 0) - (con.iva?.resultado || 0)) + Math.max(0, (sin.irpf?.resultado || 0) - (con.irpf?.resultado || 0));
+  }
+  const mios = () => RELLENOS.filter(r => !r.auto || perfil.forma === 'autonomo');
+  function rellenosHtml() {
+    const k = q(), { ej } = deQ(k), t = tri(k), l = mios(), ver = l.filter(r => !fuera.includes(r.k)), quit = l.filter(r => fuera.includes(r.k)), a = t.modulos ? 0 : ahorro(k), pr = t.c.prorrata, eIva = Math.round(21 * pr / 100), eRen = perfil.forma === 'autonomo' ? Math.round((121 - eIva) * I.PC130(ej) / 100) : 0;
+    const puestos = {}; for (const f of S.fac) if (f.relleno && f.clase !== 'ingreso' && +f.fecha.slice(0, 4) === ej) { const x = puestos[f.relleno] ??= { n: 0, total: 0 }; x.n++; x.total += totalF(f); }
+    const ficha = (r, i) => `<li style="--i:${i}"><div><b>${esc(r.n)}</b><p>${esc(r.d)}</p></div><div class="re-b"><button type="button" class="btn sm primary" data-fv="relleno" data-k="${r.k}" aria-label="Apuntar: ${esc(r.n)}">${ICON.plus}<span>Apuntar</span></button><button type="button" class="btn sm ghost" data-fv="fuera" data-k="${r.k}" aria-label="No me toca: ${esc(r.n)}">No me toca</button></div></li>`;
+    const hecha = r => { const x = puestos[r.k]; return `<li>${ICON.check}<div><b>${esc(r.n)}</b><small>${eur(x.total)} en ${pl(x.n, 'factura', 'facturas')}${r.corto ? `, ${r.corto}` : ''}</small></div><button type="button" class="btn sm" data-fv="relleno" data-k="${r.k}" aria-label="Apuntar otra: ${esc(r.n)}">Otra</button></li>`; };
+    const grupo = (g, tt, d) => { const x = ver.filter(r => r.g === g && !puestos[r.k]); return x.length ? `<section class="fs-cu re-g${g}"><div><h2>${tt}</h2><p class="fs-p">${d}</p></div><ul class="re-l">${x.map(ficha).join('')}</ul></section>` : ''; };
+    const ya = ver.filter(r => puestos[r.k]);
+    return `<section class="fs-cu"><div class="fs-cuh"><div><h2>Posibles rellenos</h2><p>Gastos de la tienda que se suelen olvidar. Solo valen los que has pagado de verdad y con factura a tu nombre.</p></div>${pasoQ(k)}</div>
+      ${t.modulos ? '<p class="fs-p">Estás en módulos: ahí los gastos casi no cambian lo que pagas. Aun así, guarda las facturas y pregúntale a tu gestor.</p>'
+        : `<div class="fs-ap re-a"><b class="fs-g">${big(eur(a))}</b><p>${a ? 'menos para Hacienda en este trimestre, gracias a las facturas que ya has apuntado' : 'te estás quitando ahora mismo. Con cada factura que apuntes, esta cifra sube'}</p></div>`}
+      <div class="re-e">${t.modulos ? '' : `<p><b>De cada factura de 121 €</b> te quitas unos ${eIva + eRen} €: ${eIva} del IVA${eRen ? ` y ${eRen} del adelanto de la Renta` : ', y además baja el impuesto de la sociedad'}.${pr < 100 ? ` Del IVA solo te restas el ${pr} %, porque parte de lo que vendes va en recargo.` : ''}</p>`}
+        <p><b>${ya.length} de ${ver.length} apuntados en ${ej}</b><span class="fs-pb" role="img" aria-label="${ya.length} de ${ver.length} apuntados">${ver.map((_, i) => `<i class="${i < ya.length ? 'on' : ''}" style="--i:${i}"></i>`).join('')}</span></p></div>
+      ${ya.length ? `<ul class="re-ya" aria-label="Ya apuntados en ${ej}">${ya.map(hecha).join('')}</ul>` : ''}</section>
+      ${grupo(1, 'Cuentan enteros', 'Si son para la tienda, se restan del todo.')}${grupo(2, 'Cuentan con condiciones', 'Lee la letra pequeña antes de apuntarlos: aquí es donde más mira Hacienda.')}
+      ${quit.length ? `<section class="fs-no re-q"><h3>Los que has quitado</h3><p>${quit.map(r => `<button type="button" class="chip" data-fv="fuera" data-k="${r.k}" aria-label="Volver a ver: ${esc(r.n)}">${ICON.redo}${esc(r.n)}</button>`).join('')}</p></section>` : ''}
+      <section class="fs-cu re-no"><h2>Esto no cuela</h2><ul>${I.NO_CUELA.map(([a, b]) => `<li>${ICON.x}<div><b>${esc(a)}</b><p>${esc(b)}</p></div></li>`).join('')}</ul></section>`;
+  }
+
+  /* ---------- Cobros ---------- */
+  const losCobros = () => H.cob ??= I.cobros({ reps: S.rep, movs: S.mov, facturas: S.fac, como: H.como });
+  const nomMes = m => `${MES[+m.slice(5) - 1]} de ${m.slice(0, 4)}`, masMes = (m, n) => { const k = +m.slice(0, 4) * 12 + +m.slice(5) - 1 + n; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
+  const mesesCobro = () => { const hoy = todayISO().slice(0, 7), f = losCobros().map(x => x.fecha.slice(0, 7)); return [f.reduce((a, b) => b < a ? b : a, hoy), f.reduce((a, b) => b > a ? b : a, hoy)]; };
+  const mesC = () => F.m || todayISO().slice(0, 7);
+  const TONO = { efectivo: 'ef', bizum: 'bi', transferencia: 'tr', tarjeta: 'ta', partes: 'pa' };
+  const RAPIDO = ['efectivo', 'bizum', 'transferencia'];
+  function porDias(l, m, k) { const n = new Date(+m.slice(0, 4), +m.slice(5), 0).getDate(), d = Array(n).fill(0); for (const x of l) d[+x.fecha.slice(8) - 1] += k === 'efectivo' ? x.p.efectivo : BANCO.reduce((s, b) => s + x.p[b], 0); return d; }
+  function diasHtml(d, m, tope, nombre) {
+    return `<div class="co-d" role="img" aria-label="${esc(`${nombre} por días: ${d.map((v, i) => v ? `día ${i + 1}, ${eur(v)}` : '').filter(Boolean).join('; ') || 'nada'}`)}">${d.map((v, i) => `<i class="${v ? '' : 'cero'}" data-t="${v ? `${i + 1} de ${MES[+m.slice(5) - 1].slice(0, 3)} · ${eur(v)}` : ''}"><u style="height:${v ? Math.max(4, v / tope * 100).toFixed(1) : 0}%;--i:${i}"></u></i>`).join('')}</div><p class="co-e" aria-hidden="true"><span>1</span><span>${Math.round(d.length / 2)}</span><span>${d.length}</span></p>`;
+  }
+  const filaCobro = (x, v, extra) => `<li><button type="button" class="co-n" data-fv="abre" data-k="${x.kind}" data-id="${esc(x.id)}"><b>${esc(x.nombre)}</b><small>${+x.fecha.slice(8)} ${MES[+x.fecha.slice(5, 7) - 1].slice(0, 3)} · ${esc(x.desc)}</small></button><b class="co-v">${eur(v)}</b>${extra}</li>`;
+  const pildora = x => `<button type="button" class="co-p ${TONO[x.c.como]}" data-fv="como" data-id="${esc(x.id)}" aria-label="Cambiar cómo pagó ${esc(x.nombre)}: ahora, ${esc(I.nombreCobro(x.c))}" title="${esc(I.nombreCobro(x.c))}">${x.c.como === 'partes' ? 'En dos partes' : COMO[x.c.como]}</button>`;
+  const masBoton = (k, l, n) => l.length > n ? `<button type="button" class="btn sm co-m" data-fv="verC" data-k="${k}">${F.ver[k] ? 'Ver menos' : `Ver los ${l.length}`}</button>` : '';
+  function cobrosHtml() {
+    const m = mesC(), todos = losCobros(), l = todos.filter(x => x.fecha.startsWith(m)), s = I.sumaCobros(l), [min, max] = mesesCobro(), sin = l.filter(x => x.p.sin), otros = todos.filter(x => x.p.sin && !x.fecha.startsWith(m)).length;
+    const ef = l.filter(x => x.p.efectivo), ba = l.filter(x => BANCO.some(b => x.p[b])), dEf = porDias(l, m, 'efectivo'), dBa = porDias(l, m, 'banco'), tope = Math.max(1, ...dEf, ...dBa), pc = v => s.total ? Math.round(v / s.total * 100) : 0, N = 7;
+    const nBa = s.tarjeta ? 'Transferencia, Bizum y tarjeta' : 'Transferencia y Bizum', seg = [['ef', 'Efectivo', s.efectivo], ['ba', nBa, s.banco], ['si', 'Sin decir cómo', s.sin]].filter(x => x[2]);
+    const mal = l.filter(x => x.total >= I.TOPE_EFECTIVO && x.p.efectivo);
+    const caja = (c, t, v, n, d, lista, val, sub = '') => `<section class="co-c ${c}"><header><h3>${t}</h3><b>${big(eur(v))}</b><p>${n ? `${pl(n, 'cobro', 'cobros')}, el ${pc(v)} % del mes` : sin.length ? 'Nada todavía. Se llena según vayas diciendo cómo te pagaron.' : 'Nada este mes'}</p></header>${sub}${n ? diasHtml(d, m, tope, t) : ''}${lista.length ? `<ul class="co-l">${(F.ver[c] ? lista : lista.slice(0, N)).map(x => filaCobro(x, val(x), pildora(x))).join('')}</ul>${masBoton(c, lista, N)}` : ''}</section>`;
+    const parts = BANCO.map(b => [b, s[b]]).filter(x => x[1]);
+    return `<section class="fs-cu co"><div class="fs-cuh"><div><h2>Cobros</h2><p>Lo que ya te han pagado, separado por cómo te pagaron. Cuenta el día en que cobraste.</p></div>
+        <div class="fs-q" role="group" aria-label="Mes"><button type="button" class="icon-btn sm" data-fv="mes" data-m="${masMes(m, -1)}" aria-label="Mes anterior" ${m <= min ? 'disabled' : ''}>${ICON.left}</button><b>${may(nomMes(m))}</b><button type="button" class="icon-btn sm" data-fv="mes" data-m="${masMes(m, 1)}" aria-label="Mes siguiente" ${m >= max ? 'disabled' : ''}>${ICON.right}</button></div></div>
+      ${s.total ? `<div class="fs-ap"><b class="fs-g">${big(eur(s.total))}</b><p>cobrados en ${esc(MES[+m.slice(5) - 1])}, en ${pl(l.length, 'pago', 'pagos')}</p></div>
+        <div class="fs-bar co-b" role="img" aria-label="${esc(seg.map(x => `${x[1]} ${eur(x[2])}`).join(', '))}">${seg.map(([a, , v]) => `<i class="b-${a}" style="flex:${v}">${pc(v) >= 12 ? `<span>${pc(v)} %</span>` : ''}</i>`).join('')}</div><p class="fs-ley">${seg.map(([a, n, v]) => `<span><i class="b-${a}"></i>${n} <b>${eur(v)}</b></span>`).join('')}</p>` : emptyBox('Ningún cobro en este mes', 'Aquí sale lo que marques como pagado en Reparaciones y Móviles, y las otras ventas.')}</section>
+      ${mal.length ? `<div class="fs-av rojo">${ICON.info}<p>${mal.length === 1 ? `<b>${esc(mal[0].nombre)}</b>, ${eur(mal[0].total)}, está puesto en efectivo.` : `Hay ${mal.length} cobros de 1.000 € o más puestos en efectivo.`} Una tienda no puede cobrar en efectivo una venta de 1.000 € o más, ni siquiera una parte. La multa es del 25 % de lo cobrado así.</p></div>` : ''}
+      ${sin.length ? `<section class="fs-cu co-s"><div class="fs-cuh"><div><h2>¿Cómo te pagaron?</h2><p>${sin.length === 1 ? 'Falta decirlo en 1 cobro' : `Falta decirlo en ${sin.length} cobros`} de este mes${otros ? ` y en ${otros} de otros meses` : ''}. A partir de ahora te lo pregunto al marcar «Cobrado».</p></div><button type="button" class="btn" data-fv="todosComo">${ICON.check}Poner todos de una vez</button></div>
+        <ul class="co-l">${(F.ver.sin ? sin : sin.slice(0, N)).map(x => filaCobro(x, x.total, `<span class="co-r" role="group" aria-label="Cómo pagó ${esc(x.nombre)}">${RAPIDO.map(c => `<button type="button" class="${TONO[c]}" data-fv="rapido" data-id="${esc(x.id)}" data-c="${c}">${COMO[c]}</button>`).join('')}<button type="button" data-fv="como" data-id="${esc(x.id)}">Otro</button></span>`)).join('')}</ul>${masBoton('sin', sin, N)}</section>` : otros ? `<p class="fs-p co-o">Este mes está completo. Quedan ${pl(otros, 'cobro', 'cobros')} de otros meses sin decir cómo se pagaron. <button type="button" class="lnk" data-fv="mes" data-m="${todos.find(x => x.p.sin).fecha.slice(0, 7)}">Ver los últimos</button></p>` : ''}
+      ${l.length ? `<div class="co-2">${caja('ef', 'Efectivo', s.efectivo, ef.length, dEf, ef, x => x.p.efectivo)}${caja('ba', nBa, s.banco, ba.length, dBa, ba, x => x.total - x.p.efectivo, parts.length ? `<div class="co-t">${parts.map(([b, v]) => `<p class="${TONO[b]}" style="flex:${v}"><i></i><span>${COMO[b]}<b>${eur(v)}</b></span></p>`).join('')}</div>` : '')}</div>` : ''}
+      ${mesesHtml(m, max)}
+      <section class="fs-cu co-i"><h2>Lo que conviene saber</h2><ul class="fs-li">
+        <li><b>Para Hacienda cuentan igual</b><span>El efectivo se declara lo mismo que un Bizum. Separarlo sirve para cuadrar la caja con lo que hay en el banco.</span></li>
+        <li><b>Los Bizum y la tarjeta ya los ve Hacienda</b><span>Desde 2026 los bancos informan cada mes de lo que cobra un negocio con tarjeta y por el móvil, sea la cantidad que sea.</span></li>
+        <li><b>Desde 1.000 €, nada en efectivo</b><span>Vale para lo que vendes y también para lo que compras para la tienda, aunque se pague en varias veces.</span></li></ul>
+        ${l.length ? `<div class="fs-ba"><button type="button" class="btn" data-fv="csvC">${ICON.down}Descargar los cobros de ${esc(MES[+m.slice(5) - 1])}</button></div>` : ''}</section>`;
+  }
+  function mesesHtml(m, max) {
+    const [min] = mesesCobro(), n = Math.min(12, Math.max(6, (+max.slice(0, 4) - +min.slice(0, 4)) * 12 + +max.slice(5) - +min.slice(5) + 1)), ms = Array.from({ length: n }, (_, i) => masMes(max, i - n + 1)), v = ms.map(x => I.sumaCobros(losCobros().filter(c => c.fecha.startsWith(x)))), tope = Math.max(1, ...v.map(x => x.total));
+    if (v.filter(x => x.total).length < 2) return '';
+    return `<section class="fs-cu"><div class="fs-cuh"><div><h2>Mes a mes</h2><p>Toca un mes para verlo entero.</p></div></div><div class="co-g" style="--n:${n}">${ms.map((x, i) => { const y = v[i]; return `<button type="button" data-fv="mes" data-m="${x}" aria-pressed="${x === m}" ${y.total ? '' : 'disabled'} aria-label="${esc(`${may(nomMes(x))}: efectivo ${eur(y.efectivo)}, por el banco ${eur(y.banco)}${y.sin ? `, sin decir ${eur(y.sin)}` : ''}`)}" data-t="${y.total ? `Efectivo ${eur(y.efectivo)}\nBanco ${eur(y.banco)}${y.sin ? `\nSin decir ${eur(y.sin)}` : ''}` : ''}"><b>${y.total ? eur(Math.round(y.total / 100) * 100).replace(/,00/, '') : ''}</b><span class="co-h" style="--v:${(y.total / tope).toFixed(3)};--i:${i}">${[['si', y.sin], ['ba', y.banco], ['ef', y.efectivo]].filter(z => z[1]).map(([c, z]) => `<i class="b-${c}" style="flex:${z}"></i>`).join('')}</span><small>${may(MES[+x.slice(5) - 1].slice(0, 3))}</small></button>`; }).join('')}</div>
+      <p class="fs-ley"><span><i class="b-ef"></i>Efectivo</span><span><i class="b-ba"></i>Por el banco</span>${v.some(x => x.sin) ? '<span><i class="b-si"></i>Sin decir cómo</span>' : ''}</p></section>`;
+  }
+  const igualCobro = (a, b) => (a?.como || '') === (b?.como || '') && (a?.como !== 'partes' || cents(a.efectivo) === cents(b.efectivo) && a.resto === b.resto);
+  /** Guarda cómo se pagó un registro (null = sin decir). No sube nada por su cuenta: lo hace quien llama. */
+  function guardaCobro(id, c) { if (!igualCobro(viva('cobros/' + id), c)) Sync.write('cobros', id, c ? { ...c, actualizado_en: new Date().toISOString() } : null); }
+  async function ponComo(id, c) { guardaCobro(id, c); rebuild(); render(); savedToast(await Sync.flush(), c ? `Apuntado: ${I.nombreCobro(c).toLowerCase().replace('bizum', 'Bizum')}` : 'Quitado'); }
+  const partesHtml = c => `<div class="co-pa" hidden>${moneyField('cobro_ef', 'Cuánto en efectivo', c?.como === 'partes' ? c.efectivo : null)}<div class="fg"><span class="lbl">Y el resto</span>${segHtml('cobro_resto', Object.fromEntries(BANCO.map(b => [b, [COMO[b]]])), c?.como === 'partes' ? c.resto : 'bizum', ['b', 'b', 'b'])}</div></div>`;
+  /** Lee la parte de «parte y parte». Devuelve el cobro o null si el importe no cuadra, y lo dice en el formulario. */
+  function leePartes(f, total) {
+    const i = parseMoney(f.elements.cobro_ef.value), c = i == null || isNaN(i) ? 0 : cents(i), e = c <= 0 ? 'Escribe cuánto fue en efectivo' : total != null && c >= total ? 'Tiene que ser menos que el total' : ''; fgErr(f, 'cobro_ef', e);
+    return e ? null : { como: 'partes', efectivo: c / 100, resto: f.elements.cobro_resto.value };
+  }
+  /** Pregunta cómo ha pagado. Devuelve el cobro, null (cobrado, sin decir cómo) o undefined si se cierra sin elegir. */
+  function preguntaCobro({ quien, total, actual }) {
+    return new Promise(ok => {
+      let fin; const sale = v => { fin = v; closeLayer(); }, M = (k, t) => `<button type="button" class="co-g1 ${TONO[k]}" data-c="${k}" aria-pressed="${actual?.como === k}">${t}</button>`;
+      const m = openLayer(`${cabeza('¿Cómo te ha pagado?')}<form class="modal-b fs-co" novalidate><p class="co-q">${esc(quien)}<b>${eur(total)}</b></p>
+        ${total >= I.TOPE_EFECTIVO ? `<div class="alert o" style="margin:0">${ICON.info}<p>Desde 1.000 € no se puede cobrar en efectivo, ni una parte.</p></div>` : ''}
+        <div class="co-gr">${M('efectivo', 'Efectivo')}${M('bizum', 'Bizum')}${M('transferencia', 'Transferencia')}${M('tarjeta', 'Tarjeta')}</div>
+        <button type="button" class="btn co-x" data-c="partes" aria-expanded="${actual?.como === 'partes'}">Una parte en efectivo y otra por el banco</button>${partesHtml(actual)}</form>
+        <div class="modal-f"><button class="btn ghost" type="button" data-nada>${actual ? 'Quitar cómo pagó' : 'Cobrado, sin decir cómo'}</button><button class="btn primary" type="button" data-save hidden>${ICON.check}Guardar</button></div>`, { cls: 'narrow', onClose: () => ok(fin) });
+      const f = m.querySelector('form'), pa = m.querySelector('.co-pa'), abre = v => { pa.hidden = !v; m.querySelector('[data-save]').hidden = !v; m.querySelector('.co-x').setAttribute('aria-expanded', v); };
+      abre(actual?.como === 'partes');
+      const guarda = () => { const c = !pa.hidden && leePartes(f, total); if (c) sale(c); };
+      m.querySelectorAll('.co-g1').forEach(b => b.addEventListener('click', () => sale({ como: b.dataset.c })));
+      m.querySelector('.co-x').addEventListener('click', () => { abre(pa.hidden); if (!pa.hidden) f.elements.cobro_ef.focus(); });
+      m.querySelector('[data-nada]').addEventListener('click', () => sale(null)); m.querySelector('[data-save]').addEventListener('click', guarda); f.addEventListener('submit', e => { e.preventDefault(); guarda(); });
+    });
+  }
+  /** El mismo dato dentro de un formulario: el trozo de HTML y lo que hace falta para enseñarlo y leerlo. */
+  const campoCobro = id => { const c = id ? H.como[id] : null; return `<div class="fg full co-f" hidden><span class="lbl">Cómo te ha pagado</span>${segHtml('cobro', { ...Object.fromEntries(Object.entries(COMO).map(([k, n]) => [k, [n]])), partes: ['Parte y parte'] }, I.comoVale(c) ? c.como : '', ['g', 'b', 'b', 'b', 'o'])}${partesHtml(c)}<span class="hint co-1000" hidden>Desde 1.000 € no se puede cobrar en efectivo, ni una parte.</span></div>`; };
+  function ataCobro(form, { pagado, total }) {
+    const g = form.querySelector('.co-f'), v = () => form.elements.cobro.value;
+    const ve = () => { g.hidden = !pagado(); g.querySelector('.co-pa').hidden = v() !== 'partes'; g.querySelector('.co-1000').hidden = !(total() >= I.TOPE_EFECTIVO && ['efectivo', 'partes'].includes(v())); };
+    form.addEventListener('input', ve); form.addEventListener('change', ve); ve();
+    // undefined = hay algo mal escrito; null = no está pagado o no se ha dicho cómo.
+    return () => { if (g.hidden || !v()) return null; return v() === 'partes' ? leePartes(form, total()) || undefined : { como: v() }; };
+  }
+  /** Poner de una vez cómo se pagaron todos los que faltan. */
+  function formTodos() {
+    const m0 = mesC(), l = losCobros().filter(x => x.p.sin), este = l.filter(x => x.fecha.startsWith(m0)), otros = l.length - este.length;
+    const m = openLayer(`${cabeza('Poner todos de una vez')}<div class="modal-b"><p style="margin:0">Marca primero a mano los que recuerdes distintos. Los que queden se ponen todos igual, y luego puedes cambiar cualquiera.</p>
+      <div class="fg"><span class="lbl">Cómo pagaron</span>${segHtml('todos', Object.fromEntries(Object.entries(COMO).map(([k, n]) => [k, [n]])), 'efectivo', ['g', 'b', 'b', 'b'])}</div>
+      ${otros ? `<label class="check"><input type="checkbox" name="otros"> También los ${otros} de otros meses</label>` : ''}</div>
+      <div class="modal-f"><button class="btn" data-close type="button">Cancelar</button><button class="btn primary" type="button" data-save></button></div>`, { cls: 'narrow' });
+    const lee = () => m.querySelector('[name="otros"]')?.checked ? l : este, b = m.querySelector('[data-save]'), ve = () => { b.innerHTML = `${ICON.check}Poner ${lee().length}`; };
+    m.addEventListener('change', ve); ve();
+    b.addEventListener('click', async () => {
+      const c = m.querySelector('[name="todos"]:checked').value, x = lee(), g = x.filter(y => c === 'efectivo' && y.total >= I.TOPE_EFECTIVO).length; closeLayer();
+      const van = x.filter(y => c !== 'efectivo' || y.total < I.TOPE_EFECTIVO); van.forEach(y => guardaCobro(y.id, { como: c })); rebuild(); render();
+      const ok = await Sync.flush(30000); if (g && ok) toast(`${pl(van.length, 'cobro puesto', 'cobros puestos')}. ${g === 1 ? 'He dejado 1 sin poner porque es' : `He dejado ${g} sin poner porque son`} de 1.000 € o más`, 'warn', 7000); else savedToast(ok, pl(van.length, 'cobro puesto', 'cobros puestos'));
+    });
+  }
+  function csvCobros(m) {
+    const n = c => c ? csvNum(c / 100) : '';
+    saveCsv(`almantec-cobros-${m}.csv`, ['Fecha', 'Qué es', 'Cliente o móvil', 'Detalle', 'Cómo pagó', 'Efectivo', 'Bizum', 'Transferencia', 'Tarjeta', 'Sin decir', 'Total'],
+      losCobros().filter(x => x.fecha.startsWith(m)).reverse().map(x => [fmtDate(x.fecha), { rep: 'Reparación', mov: 'Móvil', fac: 'Otra venta' }[x.kind], x.nombre, x.kind === 'rep' ? x.desc : '', I.nombreCobro(x.c), n(x.p.efectivo), n(x.p.bizum), n(x.p.transferencia), n(x.p.tarjeta), n(x.p.sin), csvNum(x.total / 100)]));
   }
 
   /* ---------- Calendario ---------- */
@@ -284,12 +411,12 @@ window.Fiscal = app => {
   /* ---------- Factura o gasto ---------- */
   const RET = { 0: ['No lleva'], 15: ['15 %'], 7: ['7 %'], 19: ['19 %'] };
   function formFactura(rec, pre = {}) {
-    const r = rec || { clase: 'gasto', categoria: 'piezas', fecha: todayISO(), tipo: 'normal', iva: 21, ...pre }, newId = uuid(), ing = r.clase === 'ingreso';
+    const r = rec || { clase: 'gasto', categoria: 'piezas', fecha: todayISO(), tipo: 'normal', iva: 21, ...pre }, newId = uuid(), ing = r.clase === 'ingreso', R = !ing && RELLENOS.find(x => x.k === r.relleno);
     const cats = ing ? { accesorios: ['Fundas y accesorios'], otros: ['Otra cosa'] } : Object.fromEntries(Object.entries(CAT).filter(([k]) => k !== 'cuota' || perfil.forma === 'autonomo' || r.categoria === 'cuota').map(([k, c]) => [k, [c.n]]));
     const tipos = ing ? { normal: ['Con IVA'], recargo: ['En recargo, no se declara'] } : Object.fromEntries(Object.entries(TIPO).map(([k, n]) => [k, [n]]));
     const prov = [...new Map(S.fac.filter(f => f.proveedor).map(f => [f.proveedor, f])).keys()], ini = rec ? (cents(rec.base) + cents(rec.cuota) + cents(rec.recargo) - cents(rec.retencion)) / 100 : r.total ?? null;
-    const m = openLayer(`${cabeza(rec ? 'Editar' : ing ? 'Otra venta' : 'Apuntar factura o gasto')}<form class="modal-b fs-ff" novalidate><div class="form-alert"></div>
-      ${ing ? '<p class="hint" style="margin:0">Para lo que no sale en Reparaciones ni en Móviles. Puedes poner el total de un día o de un mes.</p>' : ''}
+    const m = openLayer(`${cabeza(rec ? 'Editar' : ing ? 'Otra venta' : R ? esc(R.n) : 'Apuntar factura o gasto')}<form class="modal-b fs-ff" novalidate><div class="form-alert"></div>
+      ${R ? `<p class="hint re-h">${esc(R.d)}</p>` : ''}${ing ? '<p class="hint" style="margin:0">Para lo que no sale en Reparaciones ni en Móviles. Puedes poner el total de un día o de un mes.</p>' : ''}
       <div class="fg"><span class="lbl">Qué es</span>${segHtml('categoria', cats, cats[r.categoria] ? r.categoria : 'otros', [])}</div>
       <div class="grid2">${textField('fecha', ing ? 'Fecha' : 'Fecha de la factura', r.fecha, { type: 'date' })}${ing ? textField('concepto', 'Qué has vendido', r.concepto, { ph: 'Fundas y cargadores de la semana' }) : textField('proveedor', 'A quién', r.proveedor, { ph: 'Nombre del proveedor', list: 'dl-prov' })}
         ${ing ? '' : textField('nif', 'Su NIF', r.nif, { opt: true, ph: 'B12345678' }) + textField('numero', 'Número de factura', r.numero, { opt: true, ph: 'F-2027/001' })}</div>
@@ -298,7 +425,7 @@ window.Fiscal = app => {
       <div class="fg" id="fgRet"><span class="lbl">Retención de IRPF</span>${segHtml('ret', RET, String(r.ret || 0), [])}<span class="hint">Mira si la factura resta un «IRPF» al final. El alquiler suele llevar el 19 % y el gestor el 15 %.</span></div>
       <div class="grid2">${moneyField('importe', 'Importe', ini)}<div class="fg" id="fgCon"><span class="lbl">Ese importe es</span>${segHtml('con', { si: ['El total'], no: ['La base, sin IVA'] }, 'si', [])}</div></div>
       <div class="preview" id="pv"></div>
-      ${ing ? '' : textField('concepto', 'Detalle', r.concepto, { opt: true, ph: '10 pantallas de iPhone 12' })}
+      ${ing ? campoCobro(rec?.id) : textField('concepto', 'Detalle', r.concepto, { opt: true, ph: R ? '' : '10 pantallas de iPhone 12' })}
       <datalist id="dl-prov">${prov.slice(0, 200).map(v => `<option value="${esc(v)}">`).join('')}</datalist></form>
       <div class="modal-f"><span class="meta">${formMeta(rec)}</span>${rec ? `<button class="btn ghost" type="button" data-del>${ICON.del}Eliminar</button>` : ''}<button class="btn" data-close type="button">Cancelar</button><button class="btn primary" type="button" data-save>${ICON.check}Guardar</button></div>`);
     const f = m.querySelector('form'), val = n => (f.elements[n]?.value ?? '').trim(), marca = (n, v) => { const x = f.querySelector(`[name="${n}"][value="${v}"]`); if (x) x.checked = true; }, el = s => m.querySelector(s);
@@ -322,23 +449,24 @@ window.Fiscal = app => {
     });
     if (!rec && !pre.tipo && !ing) { const c = r.categoria; if (CAT[c]?.venta && perfil.nuevos === 'recargo') marca('tipo', 'recargo'); if (c === 'alquiler' && perfil.local) marca('ret', 19); }
     ve();
+    const cobro = ing ? ataCobro(f, { pagado: () => true, total: () => parte()?.total ?? null }) : null;
     m.querySelector('[data-del]')?.addEventListener('click', () => { closeLayer(); borraFactura(rec); });
     const guarda = () => {
       let mal = false; const err = (n, t) => { fgErr(f, n, t); if (t) mal = true; }, p = parte(), i = parseMoney(val('importe')), t = tipo();
       err('fecha', validDate(val('fecha')) ? '' : 'Pon una fecha válida'); err('importe', i == null ? 'Escribe el importe' : isNaN(i) || !i ? 'Importe no válido (ej.: 59,90)' : '');
       if (ing) err('concepto', val('concepto') ? '' : 'Di qué has vendido'); else err('proveedor', val('proveedor') || CAT[val('categoria')].sinIva ? '' : 'Escribe a quién se lo has pagado');
-      if (mal) { f.querySelector('.fg.bad .field')?.focus(); return; }
+      const co = cobro?.(); if (mal || cobro && co === undefined) { f.querySelector('.fg.bad .field')?.focus(); return; }
       const e = c => c / 100, conIva = t === 'normal' || t === 'recargo' && !ing;
       const v = { clase: ing ? 'ingreso' : 'gasto', categoria: val('categoria'), fecha: val('fecha'), proveedor: ing ? null : val('proveedor').slice(0, 120) || CAT[val('categoria')].n, nif: ing ? null : val('nif').toUpperCase().slice(0, 20) || null, numero: ing ? null : val('numero').slice(0, 60) || null, concepto: val('concepto').slice(0, 200) || null,
-        tipo: t, iva: conIva ? +val('iva') : 0, base: e(p.base), cuota: e(p.cuota), recargo: e(p.recargo), ret: p.retencion ? +val('ret') : 0, retencion: e(p.retencion) };
-      submitForm({ kind: 'fac', form: f, rec, newId, values: v, after: () => { F.q = aQ(I.triDe(v.fecha)); if (F.cat && F.cat !== v.categoria) F.cat = ''; render(); }, dupCheck: x => { const d = S.fac.find(o => o.clase === x.clase && o.fecha === x.fecha && cents(o.base) === cents(x.base) && (o.proveedor || '') === (x.proveedor || '') && (o.numero || '') === (x.numero || '')); return d ? `Ya hay una de <b>${esc(d.proveedor || d.concepto)}</b> del ${fmtDate(d.fecha)} por ${eur(totalF(d))}.` : ''; } });
+        tipo: t, iva: conIva ? +val('iva') : 0, base: e(p.base), cuota: e(p.cuota), recargo: e(p.recargo), ret: p.retencion ? +val('ret') : 0, retencion: e(p.retencion), ...(R ? { relleno: R.k } : {}) };
+      submitForm({ kind: 'fac', form: f, rec, newId, values: v, ...(ing ? { junto: id => guardaCobro(id, co) } : {}), after: () => { F.q = aQ(I.triDe(v.fecha)); if (F.cat && F.cat !== v.categoria) F.cat = ''; render(); }, dupCheck: x => { const d = S.fac.find(o => o.clase === x.clase && o.fecha === x.fecha && cents(o.base) === cents(x.base) && (o.proveedor || '') === (x.proveedor || '') && (o.numero || '') === (x.numero || '')); return d ? `Ya hay una de <b>${esc(d.proveedor || d.concepto)}</b> del ${fmtDate(d.fecha)} por ${eur(totalF(d))}.` : ''; } });
     };
     m.querySelector('[data-save]').addEventListener('click', guarda); f.addEventListener('submit', e => { e.preventDefault(); guarda(); });
     f.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('field')) { e.preventDefault(); guarda(); } });
   }
   async function borraFactura(f) {
     if (!await confirmBox({ title: 'Eliminar', body: `<p style="margin:0">Vas a eliminar la de <b>${esc(f.proveedor || f.concepto)}</b> del ${fmtDate(f.fecha)} por ${eur(totalF(f))}. Se borra para todos los dispositivos.</p>`, ok: 'Eliminar', danger: true })) return;
-    pon('facturas', f.id, null); render(); savedToast(await Sync.flush(), 'Eliminada');
+    guardaCobro(f.id, null); pon('facturas', f.id, null); render(); savedToast(await Sync.flush(), 'Eliminada');
   }
   function repite(f) {
     const [y, m, d] = partes(f.fecha), k = y * 12 + m, ym = `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`, fin = new Date(Math.floor(k / 12), k % 12 + 1, 0).getDate();
@@ -384,11 +512,11 @@ window.Fiscal = app => {
     const { ej, t } = deQ(k), r = I.rango(ej, t), en = f => f >= r[0] && f <= r[1], n = c => csvNum(c / 100), l = [], R = Object.fromEntries(S.rep.map(x => [x.id, x]));
     for (const o of derived().ops.filter(o => en(o.fecha))) {
       const c = o.kind === 'mov' ? I.clase(H.origen[o.id], perfil) : 'rep', m = Math.max(0, o.fact - o.costeBase), b = c === 'usado' ? Math.round(m / 1.21) : c === 'rep' || c === 'general' ? Math.round(o.fact / 1.21) : o.fact, iva = c === 'usado' ? m - b : c === 'rep' || c === 'general' ? o.fact - b : 0;
-      l.push([o.fecha, 'Ingreso', { rep: 'Reparación', usado: 'Móvil usado (IVA sobre el margen)', general: 'Móvil nuevo', recargo: 'Móvil nuevo en recargo' }[c] || 'Móvil sin clasificar', '', o.kind === 'rep' ? R[o.id]?.cliente : '', '', [o.titulo, o.desc].filter(Boolean).join(': '), n(b), iva ? '21' : '', n(iva), '', '', n(o.fact), n(o.costes)]);
+      l.push([o.fecha, 'Ingreso', { rep: 'Reparación', usado: 'Móvil usado (IVA sobre el margen)', general: 'Móvil nuevo', recargo: 'Móvil nuevo en recargo' }[c] || 'Móvil sin clasificar', '', o.kind === 'rep' ? R[o.id]?.cliente : '', '', [o.titulo, o.desc].filter(Boolean).join(': '), n(b), iva ? '21' : '', n(iva), '', '', n(o.fact), n(o.costes), I.nombreCobro(H.como[o.id])]);
     }
-    for (const f of S.fac.filter(f => en(f.fecha))) l.push([f.fecha, f.clase === 'ingreso' ? 'Ingreso' : 'Gasto', nomCat(f), f.numero, f.proveedor, f.nif, [f.concepto, f.tipo !== 'normal' && f.clase !== 'ingreso' ? TIPO[f.tipo] : ''].filter(Boolean).join('. '), csvNum(f.base), f.iva || '', csvNum(f.cuota), f.recargo ? csvNum(f.recargo) : '', f.retencion ? csvNum(f.retencion) : '', n(totalF(f) - cents(f.retencion)), '']);
+    for (const f of S.fac.filter(f => en(f.fecha))) l.push([f.fecha, f.clase === 'ingreso' ? 'Ingreso' : 'Gasto', nomCat(f), f.numero, f.proveedor, f.nif, [f.concepto, f.tipo !== 'normal' && f.clase !== 'ingreso' ? TIPO[f.tipo] : ''].filter(Boolean).join('. '), csvNum(f.base), f.iva || '', csvNum(f.cuota), f.recargo ? csvNum(f.recargo) : '', f.retencion ? csvNum(f.retencion) : '', n(totalF(f) - cents(f.retencion)), '', f.clase === 'ingreso' ? I.nombreCobro(H.como[f.id]) : '']);
     l.sort((a, b) => a[0] < b[0] ? -1 : 1).forEach(x => { x[0] = fmtDate(x[0]); });
-    saveCsv(`almantec-hacienda-${ej}-${t}T.csv`, ['Fecha', 'Tipo', 'Qué es', 'N.º factura', 'Cliente o proveedor', 'NIF', 'Detalle', 'Base', '% IVA', 'IVA', 'Recargo', 'Retención', 'Total', 'Coste de la pieza o del móvil'], l);
+    saveCsv(`almantec-hacienda-${ej}-${t}T.csv`, ['Fecha', 'Tipo', 'Qué es', 'N.º factura', 'Cliente o proveedor', 'NIF', 'Detalle', 'Base', '% IVA', 'IVA', 'Recargo', 'Retención', 'Total', 'Coste de la pieza o del móvil', 'Cómo pagó'], l);
   }
 
   /* ---------- Acciones y vista ---------- */
@@ -404,6 +532,11 @@ window.Fiscal = app => {
       origen: async () => { const igual = H.origen[d.id] === d.o; pon('movfis', d.id, igual ? null : { origen: d.o, actualizado_en: new Date().toISOString() }); render(); await Sync.flush(); },
       marca: async () => { const m = H.marcas[d.q] || {}; pon('repasos', d.q, { ...m, [d.k]: m[d.k] ? 0 : 1, actualizado_en: new Date().toISOString() }); render(); await Sync.flush(); },
       ir: () => { if (d.a === 'perfil') return formPerfil(); if (d.a === 'nueva' || d.a.startsWith('f:')) { F.q = d.q; return nueva(d.a.slice(2) in CAT ? d.a.slice(2) : 'piezas'); } if (d.a === 'reparaciones') { Object.assign(S.repF, { q: '', mes: '', estado: '', pago: '' }); return showTab('rep'); } F.q = d.q; irA('facturas', 'fsMov'); },
+      relleno: () => { const r = RELLENOS.find(x => x.k === d.k); if (r) formFactura(null, { categoria: r.c, fecha: fechaDe(), concepto: r.n, relleno: r.k, ...(r.t ? { tipo: r.t } : {}), ...(r.iva ? { iva: r.iva } : {}) }); },
+      fuera: async () => { const no = fuera.includes(d.k) ? fuera.filter(k => k !== d.k) : [...fuera, d.k]; pon('ajustes', 'rellenos', { no, actualizado_en: new Date().toISOString() }); render(); if (no.includes(d.k)) toast('Quitado. Lo tienes abajo por si cambia'); await Sync.flush(); },
+      mes: () => { F.m = d.m; F.ver = {}; render(); }, verC: () => { F.ver[d.k] = !F.ver[d.k]; render(); }, rapido: () => ponComo(d.id, { como: d.c }), todosComo: formTodos, csvC: () => csvCobros(mesC()),
+      como: async () => { const x = losCobros().find(y => y.id === d.id); if (!x) return; const c = await preguntaCobro({ quien: x.nombre, total: x.total, actual: x.c }); if (c !== undefined && !(c === null && !x.c)) ponComo(d.id, c); },
+      abre: () => { if (d.k === 'fac') { if (f) formFactura(f); } else openRecord(d.k, d.id); },
       diario: () => { const p = proximo(), a = I.suma(d.d, -5), hoy = todayISO(); openCalForm(null, { clase: 'otro', fecha: a > hoy ? a : hoy, tarea: `Presentar ${lista([...new Set(p.dia.filter(x => x.tipo === 'si').map(x => x.num))])} en Hacienda. Último día: ${corta(d.d)}` }); },
       copia: () => { const t = 'Preguntas para el gestor:\n' + preguntas().map((x, i) => `${i + 1}. ${x}`).join('\n'); (navigator.clipboard?.writeText(t) || Promise.reject()).then(() => toast('Copiadas. Pégalas en un WhatsApp o en un correo')).catch(() => toast('No se ha podido copiar. Selecciónalas a mano.', 'err')); },
     })[d.fv]?.();
@@ -422,7 +555,7 @@ window.Fiscal = app => {
       pinta($('#fsP', root), perfilHtml());
       $$('#fsN button', root).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === F.v));
       if (root.dataset.fsv !== F.v) { root.dataset.fsv = F.v; const n = $('#fsN', root), b = $('[aria-pressed="true"]', n); if (b && n.scrollWidth > n.clientWidth) n.scrollLeft = b.offsetLeft - n.offsetLeft - (n.clientWidth - b.offsetWidth) / 2; }
-      pinta($('#fsV', root), { ahora: ahoraHtml, facturas: facturasHtml, calendario: calendarioHtml, modelos: modelosHtml, guia: guiaHtml }[F.v]());
+      pinta($('#fsV', root), { ahora: ahoraHtml, facturas: facturasHtml, rellenos: rellenosHtml, cobros: cobrosHtml, calendario: calendarioHtml, modelos: modelosHtml, guia: guiaHtml }[F.v]());
       $('#fsV', root).dataset.v = F.v;
     },
   };
@@ -432,28 +565,30 @@ window.Fiscal = app => {
 
   /* ---------- Copias de seguridad ---------- */
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, viva = k => { const v = Sync.docs[k]; return v && !v.x ? v.d : null; };
-  const exporta = () => ({ ...Object.fromEntries(COL.map(c => [c, Object.keys(Sync.docs).filter(k => k.startsWith(c + '/') && viva(k)).map(k => ({ id: k.slice(c.length + 1), ...viva(k) }))])), ...(viva(KEY) ? { perfil: viva(KEY) } : {}) });
+  const exporta = () => ({ ...Object.fromEntries(COL.map(c => [c, Object.keys(Sync.docs).filter(k => k.startsWith(c + '/') && viva(k)).map(k => ({ id: k.slice(c.length + 1), ...viva(k) }))])), ...(viva(KEY) ? { perfil: viva(KEY) } : {}), ...(viva(KEY_R) ? { rellenos: viva(KEY_R) } : {}) });
   // Devuelve [[colección, id, datos]] con lo que se puede restaurar, o null si la copia es de antes de este apartado.
   function revisa(o, errs) {
     if (!o || typeof o !== 'object') return null;
     const l = [], num = v => v == null || typeof v !== 'object' && !isNaN(Number(v)) && Number(v) >= 0, txt = (v, n) => v == null || typeof v === 'string' && v.length <= n;
     for (const c of COL) for (const x of Array.isArray(o[c]) ? o[c] : []) {
       const { id, _t, ...d } = x || {}, i = String(id || '');
-      const ok = c === 'facturas' ? UUID.test(i) && validDate(d.fecha) && ['gasto', 'ingreso'].includes(d.clase) && CAT[d.categoria] && TIPO[d.tipo] && [d.base, d.cuota, d.recargo, d.retencion, d.iva, d.ret].every(num) && [d.proveedor, d.nif, d.numero, d.concepto].every(v => txt(v, 300))
+      const ok = c === 'facturas' ? UUID.test(i) && validDate(d.fecha) && ['gasto', 'ingreso'].includes(d.clase) && CAT[d.categoria] && TIPO[d.tipo] && [d.base, d.cuota, d.recargo, d.retencion, d.iva, d.ret].every(num) && [d.proveedor, d.nif, d.numero, d.concepto, d.relleno].every(v => txt(v, 300))
         : c === 'presentaciones' ? /^\d{4}-(\dT|\dP|A|O)-\w{2,10}$/.test(i) && MODELOS[i.split('-')[2]] && RES[d.resultado] && validDate(d.fecha) && num(d.importe) && txt(d.justificante, 100)
-        : c === 'movfis' ? UUID.test(i) && ORIGEN[d.origen] : /^\d{4}-[1-4]T$/.test(i);
+        : c === 'movfis' ? UUID.test(i) && ORIGEN[d.origen] : c === 'cobros' ? UUID.test(i) && num(d.efectivo) && I.comoVale(d) : /^\d{4}-[1-4]T$/.test(i);
       if (ok) l.push([c, i, d]); else errs.push(c === 'facturas' ? `La factura de «${String(d.proveedor || d.concepto || 'sin nombre').slice(0, 40)}» tiene datos incompletos.` : 'Un dato de Hacienda está incompleto.');
     }
     if (o.perfil && typeof o.perfil === 'object') l.push(['ajustes', 'fiscal', { ...limpiaPerfil(o.perfil), desde: validDate(o.perfil.desde) ? o.perfil.desde : todayISO(), actualizado_en: String(o.perfil.actualizado_en || '').slice(0, 30) }]);
+    if (o.rellenos && typeof o.rellenos === 'object') l.push(['ajustes', 'rellenos', { no: limpiaFuera(o.rellenos), actualizado_en: String(o.rellenos.actualizado_en || '').slice(0, 30) }]);
+    l.cols = COL.filter(c => Array.isArray(o[c])); // una copia anterior a una parte no borra lo de esa parte
     return l;
   }
   function compara(l) {
     const plano = o => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]])), hay = new Set(l.map(([c, i]) => c + '/' + i));
     const nueva = l.filter(([c, i, d]) => { const x = viva(c + '/' + i); return !x || plano(x) !== plano(d); });
-    const sobra = Object.keys(Sync.docs).filter(k => viva(k) && COL.includes(k.split('/')[0]) && !hay.has(k)).map(k => [k.slice(0, k.indexOf('/')), k.slice(k.indexOf('/') + 1)]), n = (x, c) => x.filter(y => y[0] === c).length;
+    const sobra = Object.keys(Sync.docs).filter(k => viva(k) && (l.cols || COL).includes(k.split('/')[0]) && !hay.has(k)).map(k => [k.slice(0, k.indexOf('/')), k.slice(k.indexOf('/') + 1)]), n = (x, c) => x.filter(y => y[0] === c).length;
     return { nueva, sobra, facturas: n(l, 'facturas'), cambian: nueva.length, sobranFacturas: n(sobra, 'facturas') };
   }
 
-  return { view, reune, exporta, revisa, compara, nueva, aviso };
+  return { view, reune, exporta, revisa, compara, nueva, aviso, campoCobro, ataCobro, guardaCobro, preguntaCobro, como: id => I.nombreCobro(H.como[id]) };
 };
 })();
