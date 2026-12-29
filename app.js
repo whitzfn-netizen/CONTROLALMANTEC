@@ -72,6 +72,10 @@ const ICON = {
   cal: '<svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   note: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg>',
   plus: '<svg class="i s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  ia: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3c.6 4.8 3.2 7.4 8 8-4.8.6-7.4 3.2-8 8-.6-4.8-3.2-7.4-8-8 4.8-.6 7.4-3.2 8-8Z"/><path d="M19 17v4M17 19h4"/></svg>',
+  play: '<svg class="i s" viewBox="0 0 24 24"><path d="M7 5v14l12-7Z" fill="currentColor"/></svg>',
+  redo: '<svg class="i s" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6"/></svg>',
+  gear: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>',
   cloudOff: '<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M8 7a6 6 0 0 1 9.7 3.1A4.5 4.5 0 0 1 20 18.5M17 19H7a5 5 0 0 1-1.6-9.7"/></svg>',
 };
 
@@ -164,7 +168,7 @@ const utf8b64 = str => b64(enc.encode(str));
 const SYNC_CRED = 'almantec-cn.sync', SYNC_CACHE = 'almantec-cn.sync.cache';
 const SYNC_APP = 'almantec-control-sync', SYNC_ITER = 310000, SYNC_TOMB_MS = 180 * 86400000;
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
-const COLS = { rep: 'reparaciones', mov: 'moviles', cal: 'agenda' };
+const COLS = { rep: 'reparaciones', mov: 'moviles', cal: 'agenda', idea: 'ideas', paso: 'pasos' };
 // La meta del mes va como un registro más del archivo cifrado. Las versiones anteriores de la app lo conservan sin tocarlo.
 const META_KEY = 'ajustes/meta', META_MODOS = ['anterior', 'mejor', 'fija'];
 
@@ -571,6 +575,7 @@ function rebuild() {
   mov.sort((a, b) => (a.fecha_compra < b.fecha_compra ? 1 : a.fecha_compra > b.fecha_compra ? -1 : 0));
   cal.sort(calSort);
   S.rep = rep; S.mov = mov; S.cal = cal; S.meta = meta;
+  ideas.reune(Sync.docs);
 }
 const onDocsChanged = debounce(() => { rebuild(); if (S.ready) render(); }, 30);
 
@@ -603,7 +608,7 @@ function openStatus() {
       <dl class="kv"><dt>Repositorio</dt><dd>${esc(Sync.cfg.owner)}/${esc(Sync.cfg.repo)} · rama ${esc(Sync.cfg.branch)}</dd>
         <dt>Último guardado desde aquí</dt><dd>${Sync.lastSave ? esc(fmtDateTime(Sync.lastSave.toISOString())) : '—'}</dd>
         <dt>Última comprobación</dt><dd>${Sync.lastPull ? esc(fmtDateTime(Sync.lastPull.toISOString())) : '—'}</dd>
-        <dt>Registros</dt><dd>${S.rep.length} reparaciones · ${S.mov.length} móviles · ${S.cal.length} anotaciones del diario</dd></dl>
+        <dt>Registros</dt><dd>${S.rep.length} reparaciones · ${S.mov.length} móviles · ${S.cal.length} anotaciones del diario · ${S.idea.length} ideas</dd></dl>
       <p class="muted" style="margin:0;font-size:12.5px">Los cambios de otros dispositivos aparecen solos en unos 15 segundos con la página abierta.</p>
     </div>
     <div class="modal-f"><button class="btn ghost" type="button" data-c="key">Cambiar la clave</button><button class="btn ghost" type="button" data-c="out">Desconectar este dispositivo</button><button class="btn primary" type="button" data-close>Listo</button></div>`, { cls: 'narrow' });
@@ -716,7 +721,7 @@ function formMeta(rec) {
   return rec.actualizado_en ? `Última modificación: ${esc(fmtDateTime(rec.actualizado_en))}` : '';
 }
 
-async function submitForm({ kind, form, rec, newId, values, dupCheck }) {
+async function submitForm({ kind, form, rec, newId, values, dupCheck, after }) {
   const btn = form.closest('.modal').querySelector('[data-save]');
   if (btn.disabled) return;
   if (!rec && dupCheck) {
@@ -744,7 +749,7 @@ async function submitForm({ kind, form, rec, newId, values, dupCheck }) {
     }
     if (entry) entry.busy = false;
     closeLayer();
-    render();
+    after ? after() : render();
     savedToast(res.saved, rec ? 'Cambios guardados' : 'Guardado');
   } catch (e) {
     if (entry) entry.busy = false;
@@ -1155,6 +1160,7 @@ function render() {
   const tc = $('#tabCalN'); tc.hidden = !hoy; tc.textContent = hoy; tc.title = 'Anotaciones de hoy sin hacer';
   const avail = d.inv.disponibles + d.inv.reservados;
   const tm = $('#tabMovN'); tm.hidden = !avail; tm.textContent = avail; tm.title = 'Móviles sin vender';
+  $('#tabDivN').hidden = !ideas.vivos.size;
   const v = VIEWS[S.tab];
   const main = $('#main');
   // Al entrar en una sección las cifras suben y las gráficas se dibujan. Si se repinta a mitad, sigue por donde iba.
@@ -1202,8 +1208,9 @@ function countUp() {
 function renderCover(v, d) {
   document.documentElement.dataset.seccion = S.tab; // da el color de la sección
   $('#coverTitle').textContent = v.title();
-  const rep = $('#btnAddRep'), mov = $('#btnAddMov'), main = S.tab === 'mov' ? mov : rep;
-  for (const b of [rep, mov]) b.classList.toggle('primary', b === main);
+  const rep = $('#btnAddRep'), mov = $('#btnAddMov'), idea = $('#btnAddIdea'), main = S.tab === 'mov' ? mov : S.tab === 'div' ? idea : rep;
+  for (const b of [rep, mov, idea]) b.classList.toggle('primary', b === main);
+  idea.hidden = main !== idea; mov.hidden = main === idea;
   $('#coverFig').innerHTML = v.cover(d);
   const sc = $('#coverScene'), x = $('.shelf', sc)?.scrollLeft || 0;
   sc.innerHTML = v.scene?.(d) || '';
@@ -2334,10 +2341,10 @@ async function downloadBackup({ silent = false } = {}) {
     const go = await confirmBox({ title: 'Sin conexión', body: `<p style="margin:0">No he podido comprobar GitHub ahora. ¿Descargo la copia con los datos de este dispositivo?</p>`, ok: 'Descargar igualmente' });
     if (!go) return false;
   }
-  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t), ...(S.meta ? { meta: S.meta } : {}) };
+  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t), ...(S.meta ? { meta: S.meta } : {}), diversificacion: ideas.exporta() };
   const now = new Date();
   download(`almantec-copia-${stamp()}-${pad2(now.getHours())}${pad2(now.getMinutes())}.json`, JSON.stringify(data, null, 2), 'application/json');
-  if (!silent) toast(`Copia descargada: ${S.rep.length} reparaciones, ${S.mov.length} móviles y ${S.cal.length} anotaciones`);
+  if (!silent) toast(`Copia descargada: ${S.rep.length} reparaciones, ${S.mov.length} móviles, ${S.cal.length} anotaciones y ${S.idea.length} ideas`);
   return true;
 }
 const pick = (o, cols) => { const r = {}; for (const c of cols) if (c in o) r[c] = o[c] === '' ? null : o[c]; return r; };
@@ -2373,14 +2380,16 @@ function checkBackup(obj) {
   }
   // La meta es opcional: las copias anteriores a diciembre de 2026 no la traen.
   const me = obj.meta, meta = me && META_MODOS.includes(me.modo) && num(me.importe) && (me.modo !== 'fija' || Number(me.importe) > 0) ? { modo: me.modo, importe: me.importe == null || me.importe === '' ? null : Number(me.importe) } : null;
-  return { errs, rep, mov, cal, meta };
+  // Diversificación llega en las copias desde enero de 2027: null = la copia es anterior y no se toca lo que haya.
+  const div = ideas.revisa(obj.diversificacion, errs);
+  return { errs, rep, mov, cal, meta, div };
 }
 const sameRow = (a, b, cols) => cols.every(c => String(a[c] ?? '') === String(b[c] ?? '') || (Number(a[c]) === Number(b[c]) && a[c] != null && b[c] != null));
 
 async function restoreFlow(file) {
   let obj;
   try { obj = JSON.parse(await file.text()); } catch { toast('Ese archivo no se puede leer como copia (JSON).', 'err'); return; }
-  const { errs, rep, mov, cal, meta } = checkBackup(obj);
+  const { errs, rep, mov, cal, meta, div } = checkBackup(obj);
   if (!rep) { toast(errs[0], 'err'); return; }
   await Sync.tick({ force: true });
   const cmp = (incoming, current, cols) => {
@@ -2390,19 +2399,22 @@ async function restoreFlow(file) {
     const ids = new Set(incoming.map(r => r.id));
     return { nuevos, cambian, iguales, sobran: current.filter(r => !ids.has(r.id)).length };
   };
-  const cr = cmp(rep, S.rep, REP_COLS), cm = cmp(mov, S.mov, MOV_COLS), cc = cal ? cmp(cal, S.cal, CAL_COLS) : null;
+  const cr = cmp(rep, S.rep, REP_COLS), cm = cmp(mov, S.mov, MOV_COLS), cc = cal ? cmp(cal, S.cal, CAL_COLS) : null, cd = div ? ideas.compara(div) : null;
+  const lista = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l.at(-1) : l[0];
+  const sobran = [`${cr.sobran} reparaciones`, `${cm.sobran} móviles`, ...(cc ? [`${cc.sobran} anotaciones`] : []), ...(cd ? [`${cd.sobranIdeas} ideas`] : [])];
   const m = openLayer(`
     <div class="modal-h"><h2>Restaurar copia de seguridad</h2><button class="icon-btn sm" data-close aria-label="Cerrar">${ICON.x}</button></div>
     <div class="modal-b">
-      <p style="margin:0">Copia del <b>${esc(fmtDateTime(obj.exportado))}</b>${obj.por ? ` hecha por ${esc(obj.por)}` : ''}: <b>${rep.length}</b> reparaciones, <b>${mov.length}</b> móviles${cal ? ` y <b>${cal.length}</b> anotaciones del diario` : ''}.</p>
+      <p style="margin:0">Copia del <b>${esc(fmtDateTime(obj.exportado))}</b>${obj.por ? ` hecha por ${esc(obj.por)}` : ''}: ${lista([`<b>${rep.length}</b> reparaciones`, `<b>${mov.length}</b> móviles`, ...(cal ? [`<b>${cal.length}</b> anotaciones del diario`] : []), ...(cd ? [`<b>${cd.ideas}</b> ideas de Diversificación`] : [])])}.</p>
       ${errs.length ? `<div class="alert o">${ICON.info}<div><p>${errs.length} registro${errs.length === 1 ? '' : 's'} no se pueden importar y se saltarán:</p><ul>${errs.slice(0, 6).map(e => `<li>${esc(e)}</li>`).join('')}${errs.length > 6 ? `<li>y ${errs.length - 6} más</li>` : ''}</ul></div></div>` : ''}
       <dl class="kv"><dt>Reparaciones nuevas</dt><dd>${cr.nuevos}</dd><dt>Reparaciones que cambian</dt><dd>${cr.cambian}</dd><dt>Reparaciones iguales</dt><dd>${cr.iguales}</dd>
       <dt>Móviles nuevos</dt><dd>${cm.nuevos}</dd><dt>Móviles que cambian</dt><dd>${cm.cambian}</dd><dt>Móviles iguales</dt><dd>${cm.iguales}</dd>
       ${cc ? `<dt>Anotaciones nuevas</dt><dd>${cc.nuevos}</dd><dt>Anotaciones que cambian</dt><dd>${cc.cambian}</dd>` : ''}
-      <dt>En los datos actuales y no en la copia</dt><dd>${cr.sobran} reparaciones · ${cm.sobran} móviles${cc ? ` · ${cc.sobran} anotaciones` : ''}</dd></dl>
+      ${cd ? `<dt>Ideas nuevas o que cambian</dt><dd>${cd.cambianIdeas}</dd>` : ''}
+      <dt>En los datos actuales y no en la copia</dt><dd>${sobran.join(' · ')}</dd></dl>
       <div class="fg"><span class="lbl">Cómo restaurar</span>
         <label class="check"><input type="radio" name="mode" value="merge" checked><span><b>Añadir y actualizar</b> (recomendado). Añade lo nuevo y actualiza lo que cambió. No borra nada.</span></label>
-        <label class="check"><input type="radio" name="mode" value="replace"><span><b>Dejar exactamente como la copia.</b> Además borra ${cr.sobran} reparaciones, ${cm.sobran} móviles${cc ? ` y ${cc.sobran} anotaciones` : ''} que no están en la copia. Antes se descarga una copia de lo actual.</span></label>
+        <label class="check"><input type="radio" name="mode" value="replace"><span><b>Dejar exactamente como la copia.</b> Además borra ${lista(sobran)} que no están en la copia. Antes se descarga una copia de lo actual.</span></label>
       </div>
       <div class="form-alert"></div>
     </div>
@@ -2411,7 +2423,7 @@ async function restoreFlow(file) {
     const mode = m.querySelector('input[name="mode"]:checked').value;
     const btn = m.querySelector('[data-go]');
     if (mode === 'replace') {
-      const ok = await confirmBox({ title: '¿Seguro?', body: `<p style="margin:0">Se borrarán ${cr.sobran} reparaciones, ${cm.sobran} móviles${cc ? ` y ${cc.sobran} anotaciones` : ''} que no están en la copia, para todos los dispositivos. Antes descargaré una copia de los datos actuales.</p>`, ok: 'Sí, dejarlo como la copia', danger: true });
+      const ok = await confirmBox({ title: '¿Seguro?', body: `<p style="margin:0">Se borrarán ${lista(sobran)} que no están en la copia, para todos los dispositivos. Antes descargaré una copia de los datos actuales.</p>`, ok: 'Sí, dejarlo como la copia', danger: true });
       if (!ok) return;
     }
     btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Restaurando…';
@@ -2434,19 +2446,20 @@ async function restoreFlow(file) {
           current.filter(r => !keep.has(r.id)).forEach(r => Sync.write(COLS[kind], r.id, null));
         }
       }
+      if (cd) { cd.nueva.forEach(x => Sync.write(...x)); if (mode === 'replace') cd.sobra.forEach(([c, id]) => Sync.write(c, id, null)); }
       if (meta && (meta.modo !== S.meta?.modo || meta.importe !== S.meta?.importe)) Sync.write(...META_KEY.split('/'), { ...meta, actualizado_en: now });
       rebuild();
       const saved = await Sync.flush(30000);
 
       // Comprobación: todo lo de la copia está ahora en la base de datos.
       const have = new Set([...S.rep, ...S.mov, ...S.cal].map(r => r.id));
-      const missing = [...rep, ...mov, ...(cal || [])].filter(r => !have.has(r.id)).length;
+      const missing = [...rep, ...mov, ...(cal || [])].filter(r => !have.has(r.id)).length + (div || []).filter(([c, id]) => !Sync.docs[c + '/' + id] || Sync.docs[c + '/' + id].x).length;
       if (entry) entry.busy = false;
       closeLayer();
       render();
       if (missing) toast(`Restaurado, pero faltan ${missing} registros. Vuelve a intentarlo.`, 'err');
       else if (!saved) toast('Copia restaurada en este dispositivo. Sin conexión con GitHub: se subirá sola al volver la conexión.', 'warn', 8000);
-      else toast(`Copia restaurada, comprobada y subida a GitHub: ${rep.length} reparaciones${cal ? `, ${mov.length} móviles y ${cal.length} anotaciones` : ` y ${mov.length} móviles`}`);
+      else toast(`Copia restaurada, comprobada y subida a GitHub: ${lista([`${rep.length} reparaciones`, `${mov.length} móviles`, ...(cal ? [`${cal.length} anotaciones`] : []), ...(cd ? [`${cd.ideas} ideas`] : [])])}`);
     } catch (e) {
       if (entry) entry.busy = false;
       btn.disabled = false; btn.textContent = 'Restaurar';
@@ -2480,7 +2493,7 @@ function startApp() {
 
 /* ---------- Eventos generales ---------- */
 function bindChrome() {
-  $('#mainTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+  $('#mainTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; if (b.dataset.tab === 'div' && S.tab === 'div') S.divF.idea = null; showTab(b.dataset.tab); });
   $('#mainTabs').addEventListener('keydown', e => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     const tabs = $$('#mainTabs [data-tab]'); const i = tabs.findIndex(t => t.dataset.tab === S.tab);
@@ -2488,6 +2501,7 @@ function bindChrome() {
   });
   $('#btnAddRep').addEventListener('click', () => openRepForm());
   $('#btnAddMov').addEventListener('click', () => openMovForm());
+  $('#btnAddIdea').addEventListener('click', () => ideas.nueva());
   $('header.top').addEventListener('click', e => {
     const hit = k => e.target.closest(`[data-${k}]`)?.dataset[k];
     let v;
@@ -2509,11 +2523,16 @@ function bindChrome() {
       'csv-rep': exportRepCsv, 'csv-mov': exportMovCsv, 'csv-ops': () => exportOpsCsv(),
       backup: () => downloadBackup(), restore: () => $('#fileInput').click(),
       refresh: () => Sync.tick({ force: true }).then(() => toast(Sync.offline ? 'Sin conexión con GitHub' : 'Datos actualizados desde GitHub', Sync.offline ? 'err' : 'ok')),
-      status: openStatus,
+      status: openStatus, ia: () => ideas.abreAjustes(),
     })[b.dataset.act]?.();
   });
   $('#fileInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreFlow(f); });
 }
+
+/* ---------- Diversificación (ideas.js y agentes.js) ---------- */
+const ideas = window.Ideas({ S, Sync, CFG, $, $$, esc, ICON, toast, openLayer, closeLayer, confirmBox, coverNum, render, rebuild, uuid, todayISO, fmtDate, fmtDateTime,
+  textField, moneyField, segHtml, parseMoney, fgErr, formMeta, submitForm, savedToast, openCalForm, validDate, eurN });
+VIEWS.div = ideas.view;
 
 /* ---------- Arranque ---------- */
 async function boot() {

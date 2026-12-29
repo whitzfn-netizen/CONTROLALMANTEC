@@ -73,10 +73,28 @@ Con **Cambiar** eliges la meta: igualar el mes anterior (cambia sola cada mes), 
 - **Móviles:** lo que tienes para vender, con lo que te ha costado y los días que lleva. Toca uno para abrirlo.
 - **Resumen mensual:** los doce meses del año. Toca uno para verlo en detalle.
 - **Total general:** cómo ha crecido el beneficio desde el principio, el próximo hito y tus récords.
+- **Diversificación:** qué idea merece más la pena, según la nota del experto. Dentro de cada idea, su nota, el dinero y lo que toca ahora.
 
 ## Diario
 
 La pestaña **Diario** abre el **calendario del mes** con todos los días a la vez. Cada día se colorea solo: **verde** si está todo hecho, **naranja** si queda algo pendiente o ya pasó la hora sin marcarlo, y **rojo** si el día terminó con algo sin hacer. Toca un día para ver lo anotado al lado (o debajo en el móvil) y toca una anotación para cambiarla. Con **Día a día** lo ves como lista: hoy y los días siguientes. **Anotar** sirve para apuntar una reparación, un móvil que entregar u otra cosa, con cliente y hora; el círculo lo marca como hecho. Desde una reparación anotada, **Pasar a reparaciones** abre la reparación ya rellenada. Todo se guarda cifrado y entra en la copia de seguridad.
+
+## Diversificación: ideas de negocio con un equipo de IA
+
+Cada idea tiene su **esquema** y su **equipo**: un agente de IA experto en ese negocio y cinco agentes a su cargo, uno por rama.
+
+1. **Nueva idea:** nombre y dos frases. Cuanto más cuentes (dinero, tiempo, lo que ya tienes), mejor trabajan.
+2. **Poner al equipo a trabajar:** el experto da a cada agente una tarea propia de esa idea. Los cinco investigan a la vez: mercado y clientes, números, legal y trámites, clientes y redes, y puesta en marcha. Toca un agente para leer su informe, ver de dónde lo saca, cambiarle la tarea o pedirle que mire algo más.
+3. **La decisión:** el experto lo junta todo y pone nota de 0 a 10, dinero para empezar, lo que puede dejar al mes, qué puede salir mal y los pasos.
+4. **El esquema:** los pasos del equipo llegan como propuestas, con borde discontinuo. **Añadir** los mete en el esquema y **Quitar** los descarta. Escribe los tuyos en cualquier rama, márcalos al hacerlos y pásalos al Diario. **Por fases** los ordena: validar, preparar, lanzar y crecer.
+5. **Pregúntale al experto:** conoce la idea, el esquema y los cinco informes.
+
+Hay dos formas de que trabajen:
+
+- **Gratis, con tu Claude:** la app te da un encargo para copiar, lo pegas en tu Claude y traes la respuesta.
+- **Solos, desde la app:** hace falta una clave de la API de Claude, que se paga por uso. Se pone en **Datos → Agentes de IA y su gasto**, donde están los pasos. Se guarda cifrada con el resto de datos, no sale en las copias de seguridad y puede usarla quien tenga la clave del negocio. Ahí eliges la calidad, ves lo gastado en el mes y pones un tope de aviso.
+
+Si se corta a mitad, **Continuar** sigue donde se quedó. Mientras trabajan hay que dejar la página abierta. Los informes los escribe una IA y puede equivocarse: comprueba en sus fuentes lo importante antes de gastar dinero o firmar nada. Con la clave, lo que escribes en la idea se manda a Anthropic, la empresa de Claude; nunca se mandan tus reparaciones, móviles, clientes ni cuentas.
 
 ## Límites que conviene saber
 
