@@ -57,6 +57,23 @@ Ese archivo tiene nombres de clientes: no lo subas al repositorio.
 
 La app avisa con **«Renueva el acceso a GitHub»**. Crea un token nuevo con los mismos pasos del apartado 2 y pégalo. Los datos no se tocan.
 
+## Progreso del mes y meta
+
+El **Dashboard** abre con la gráfica del mes: la línea verde gruesa es el beneficio que llevas día a día, la gris fina es el mes anterior, la amarilla discontinua es la **meta** y la de puntos verdes es dónde acabarías si sigues al mismo ritmo. Debajo pone lo que falta, cuánto hay que ganar cada día hasta fin de mes y lo que hay a medias. Toca un día de la gráfica para ver sus cifras. Las barras de abajo son lo ganado cada día; la más viva es tu mejor día del mes.
+
+La barra grande es el **camino a la meta**: lo verde es lo que llevas, lo rayado hasta dónde llegas a este ritmo, la marca amarilla la meta y la blanca tu mejor mes, si es distinto.
+
+Con **Cambiar** eliges la meta: igualar el mes anterior (cambia sola cada mes), igualar tu mejor mes o una cantidad fija. Se guarda cifrada con el resto de datos, la ven todos los dispositivos y entra en la copia de seguridad.
+
+## Qué enseña cada portada
+
+- **Dashboard:** además del progreso, **En qué se va cada euro** (de cada 100 € que facturas, cuánto son piezas, compra de móviles, otros costes y beneficio) y **Lo que más dinero te deja** (qué arreglos y ventas dejan más beneficio). Con «Este mes / Todo» cambias las dos y la de ingresos. El tipo de arreglo sale de lo que escribes en «Reparación realizada»; si lo dejas vacío, va a «Sin detallar».
+- **Diario:** las horas de hoy con lo anotado en su sitio. Toca una anotación para abrirla.
+- **Reparaciones:** las cuatro paradas, de pendiente a cobrada este mes. Toca una y la lista de abajo enseña solo esas.
+- **Móviles:** lo que tienes para vender, con lo que te ha costado y los días que lleva. Toca uno para abrirlo.
+- **Resumen mensual:** los doce meses del año. Toca uno para verlo en detalle.
+- **Total general:** cómo ha crecido el beneficio desde el principio, el próximo hito y tus récords.
+
 ## Diario
 
 La pestaña **Diario** abre el **calendario del mes** con todos los días a la vez. Cada día se colorea solo: **verde** si está todo hecho, **naranja** si queda algo pendiente o ya pasó la hora sin marcarlo, y **rojo** si el día terminó con algo sin hacer. Toca un día para ver lo anotado al lado (o debajo en el móvil) y toca una anotación para cambiarla. Con **Día a día** lo ves como lista: hoy y los días siguientes. **Anotar** sirve para apuntar una reparación, un móvil que entregar u otra cosa, con cliente y hora; el círculo lo marca como hecho. Desde una reparación anotada, **Pasar a reparaciones** abre la reparación ya rellenada. Todo se guarda cifrado y entra en la copia de seguridad.

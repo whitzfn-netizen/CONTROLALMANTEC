@@ -15,7 +15,10 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<':
 const fmtEUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' });
 const fmtCompact = new Intl.NumberFormat('es-ES', { notation: 'compact', maximumFractionDigits: 1 });
 const eur = c => fmtEUR.format((c || 0) / 100);                 // céntimos → «1.234,50 €»
+// «1.234,50 €» con los céntimos más pequeños, para las cifras grandes.
+const big = html => String(html).replace(/^(-?[\d.]+)(,\d{2}\s€)$/, '$1<small>$2</small>');
 const eurN = n => fmtEUR.format(Number(n) || 0);                 // euros → «1.234,50 €»
+const axisShort = c => axisEur(c).replace(/(\smil)\s€$/, '$1');     // «1,8 mil», para sitios estrechos
 const axisEur = c => { const v = c / 100; return (Math.abs(v) >= 1000 ? fmtCompact.format(v) : String(Math.round(v))) + ' €'; };
 const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MONTHS_S = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -81,7 +84,7 @@ const actPill = kind => kind === 'rep' ? '<span class="pill t-v">Reparación</sp
 
 /* ---------- Estado ---------- */
 const S = {
-  rep: [], mov: [], cal: [], ready: false,
+  rep: [], mov: [], cal: [], meta: null, ready: false,
   tab: 'dash', mounted: null,
   dash: { donut: 'mes' },
   repF: { q: '', mes: '', estado: '', pago: '', sort: 'fecha', dir: -1, limit: 100 },
@@ -162,6 +165,8 @@ const SYNC_CRED = 'almantec-cn.sync', SYNC_CACHE = 'almantec-cn.sync.cache';
 const SYNC_APP = 'almantec-control-sync', SYNC_ITER = 310000, SYNC_TOMB_MS = 180 * 86400000;
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const COLS = { rep: 'reparaciones', mov: 'moviles', cal: 'agenda' };
+// La meta del mes va como un registro más del archivo cifrado. Las versiones anteriores de la app lo conservan sin tocarlo.
+const META_KEY = 'ajustes/meta', META_MODOS = ['anterior', 'mejor', 'fija'];
 
 const Sync = {
   cfg: null, cred: null, aes: null, docs: {}, sha: null, etag: null, ver: 0, saved: 0, saving: false, again: false, timer: 0,
@@ -553,8 +558,10 @@ function withProfit(kind, d) {
 }
 function rebuild() {
   const rep = [], mov = [], cal = [];
+  let meta = null;
   for (const [k, v] of Object.entries(Sync.docs)) {
     if (v.x || !v.d) continue;
+    if (k === META_KEY) { meta = META_MODOS.includes(v.d.modo) ? { modo: v.d.modo, importe: v.d.importe ?? null } : null; continue; }
     const i = k.indexOf('/'), col = k.slice(0, i), id = k.slice(i + 1);
     if (col === COLS.rep) rep.push({ ...withProfit('rep', v.d), id, _t: v.t });
     else if (col === COLS.mov) mov.push({ ...withProfit('mov', v.d), id, _t: v.t });
@@ -563,7 +570,7 @@ function rebuild() {
   rep.sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0));
   mov.sort((a, b) => (a.fecha_compra < b.fecha_compra ? 1 : a.fecha_compra > b.fecha_compra ? -1 : 0));
   cal.sort(calSort);
-  S.rep = rep; S.mov = mov; S.cal = cal;
+  S.rep = rep; S.mov = mov; S.cal = cal; S.meta = meta;
 }
 const onDocsChanged = debounce(() => { rebuild(); if (S.ready) render(); }, 30);
 
@@ -786,7 +793,7 @@ function openRepForm(rec, pre = {}) {
     const f = parseMoney(val('facturado')), p = parseMoney(val('coste_pieza')), o = parseMoney(val('otros_costes'));
     const ok = [f, p, o].every(x => x === null || !isNaN(x));
     const cf = C.cents(f), cc = C.cents(p) + C.cents(o), b = cf - cc;
-    m.querySelector('#pv').innerHTML = `<div><span>Facturado</span><b>${ok ? eur(cf) : '—'}</b></div><div><span>Costes</span><b class="c-r">${ok ? eur(cc) : '—'}</b></div><div><span>${form.elements.estado.value === 'finalizada' ? 'Beneficio' : 'Beneficio previsto'}</span><b class="${b < 0 ? 'c-r' : 'c-g'}">${ok ? eur(b) : '—'}</b></div>`;
+    m.querySelector('#pv').innerHTML = `<div><span>Facturado</span><b>${ok ? eur(cf) : '—'}</b></div><div><span>Costes</span><b class="c-p">${ok ? eur(cc) : '—'}</b></div><div><span>${form.elements.estado.value === 'finalizada' ? 'Beneficio' : 'Beneficio previsto'}</span><b class="${b < 0 ? 'c-r' : 'c-g'}">${ok ? eur(b) : '—'}</b></div>`;
     m.querySelector('#fgFechaPago').hidden = form.elements.estado_pago.value !== 'pagado';
   };
   form.addEventListener('input', preview);
@@ -877,7 +884,7 @@ function openMovForm(rec) {
     const ok = [pc, ca, pv].every(x => x === null || !isNaN(x));
     const coste = C.cents(pc) + C.cents(ca);
     const b = C.cents(pv) - coste;
-    m.querySelector('#pv').innerHTML = `<div><span>Coste total</span><b class="c-r">${ok ? eur(coste) : '—'}</b></div>`
+    m.querySelector('#pv').innerHTML = `<div><span>Coste total</span><b class="c-p">${ok ? eur(coste) : '—'}</b></div>`
       + (sold ? `<div><span>Precio de venta</span><b>${ok && pv !== null ? eur(C.cents(pv)) : '—'}</b></div><div><span>Beneficio</span><b class="${b < 0 ? 'c-r' : 'c-g'}">${ok && pv !== null ? eur(b) : '—'}</b></div>`
         : `<div style="grid-column:span 2"><span>Beneficio</span><b class="muted" style="font-size:14px;font-family:var(--f-body)">Sin vender: cuenta como inventario, no como beneficio</b></div>`);
   };
@@ -981,17 +988,18 @@ function attachTips(el, svg, getTip) {
   el.addEventListener('pointerleave', () => { tip.hidden = true; $$('.hit.on', svg).forEach(h => h.classList.remove('on')); el.dispatchEvent(new CustomEvent('hover-i', { detail: -1 })); });
 }
 
-function barChart(el, { cats, labels, tipTitles, series, height = 230 }) {
+// ref = { value, label }: línea de meta. ghost = { i, value, label }: hasta dónde llegaría esa barra al ritmo actual.
+function barChart(el, { cats, labels, tipTitles, series, height = 280, ref, ghost, nums }) {
   const W = Math.max(280, el.clientWidth || 600), H = height;
-  const pad = { l: 58, r: 6, t: 12, b: 26 };
+  const pad = { l: 58, r: 6, t: ref ? 22 : 12, b: 26 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
-  const all = series.flatMap(s => s.values);
+  const all = [...series.flatMap(s => s.values), ref?.value || 0, ghost?.value || 0];
   const ticks = niceTicks(Math.min(0, ...all), Math.max(0, ...all));
   const lo = ticks[0], hi = ticks.at(-1);
   const y = v => pad.t + ih - ((v - lo) / (hi - lo)) * ih;
   const band = iw / cats.length;
   const n = series.length, gap = 2;
-  const groupW = Math.min(band * 0.74, n * 26 + gap * (n - 1));
+  const groupW = Math.min(band * 0.74, n * (n > 1 ? 26 : 64) + gap * (n - 1));
   const bw = (groupW - gap * (n - 1)) / n;
   const every = Math.ceil(cats.length * 40 / iw);
   let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"><g class="grid">`;
@@ -999,11 +1007,19 @@ function barChart(el, { cats, labels, tipTitles, series, height = 230 }) {
   s += '</g>';
   cats.forEach((c, i) => {
     const gx = pad.l + band * i + (band - groupW) / 2;
+    if (ghost && ghost.i === i) s += `<path class="ghost" d="${barPath(gx + 1, y(0), y(ghost.value), bw - 2, 5)}"/>`;
     series.forEach((se, j) => {
       const v = se.values[i];
-      if (v) s += `<path d="${barPath(gx + j * (bw + gap), y(0), y(v), bw)}" fill="${se.color}"/>`;
+      if (v) s += `<path class="bar${nums && i < cats.length - 1 ? ' ant' : ''}" style="--i:${i}" d="${barPath(gx + j * (bw + gap), y(0), y(v), bw, 6)}" fill="${se.color}"/>`;
     });
     if (i % every === 0 || i === cats.length - 1 && cats.length <= 13) s += `<text x="${pad.l + band * i + band / 2}" y="${H - 8}" text-anchor="middle">${esc(labels[i])}</text>`;
+  });
+  if (ref) s += `<line class="goal" x1="${pad.l}" x2="${W - pad.r}" y1="${y(ref.value)}" y2="${y(ref.value)}"/><text class="goal-t" x="${pad.l + 2}" y="${y(ref.value) - 7}">${esc(ref.label)}</text>`;
+  if (nums) cats.forEach((c, i) => {
+    const v = series[0].values[i]; if (!v || band < 38) return;
+    const yy = y(Math.max(v, ghost?.i === i ? ghost.value : 0)), px = band < 58 ? 12 : 14, txt = axisShort(v);
+    const dentro = yy < y(0) - 34 && ghost?.i !== i && bw > txt.length * px * .56 + 6; // si no cabe en la barra, encima
+    s += `<text class="num" style="font-size:${px}px" x="${pad.l + band * i + band / 2}" y="${yy + (dentro ? 20 : -8)}" text-anchor="middle"${dentro ? ' data-in' : ''}>${esc(txt)}</text>`;
   });
   cats.forEach((c, i) => { s += `<rect class="hit" data-i="${i}" x="${pad.l + band * i}" y="${pad.t}" width="${band}" height="${ih}" rx="6"/>`; });
   s += '</svg>';
@@ -1011,11 +1027,11 @@ function barChart(el, { cats, labels, tipTitles, series, height = 230 }) {
   const svg = el.querySelector('svg');
   attachTips(el, svg, i => {
     const top = Math.min(...series.map(se => y(Math.max(0, se.values[i]))));
-    return { html: tipHtml(tipTitles[i], series.map(se => [se.label, eur(se.values[i]), se.color])), x: pad.l + band * i + band / 2, y: top };
+    return { html: tipHtml(tipTitles[i], [...series.map(se => [se.label, eur(se.values[i]), se.color]), ...(ghost && ghost.i === i ? [[ghost.label, eur(ghost.value)]] : []), ...(ref ? [['Meta', eur(ref.value)]] : [])]), x: pad.l + band * i + band / 2, y: top };
   });
 }
 
-function lineChart(el, { cats, labels, tipTitles, values, color, label, height = 230, extraTip }) {
+function lineChart(el, { cats, labels, tipTitles, values, color, label, height = 280, extraTip }) {
   const W = Math.max(280, el.clientWidth || 600), H = height;
   const pad = { l: 58, r: 10, t: 12, b: 26 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
@@ -1059,7 +1075,7 @@ function lineChart(el, { cats, labels, tipTitles, values, color, label, height =
 function donut(el, parts) {
   const total = parts.reduce((a, p) => a + Math.max(0, p.value), 0);
   if (!total) { el.innerHTML = '<div class="chart-empty">Todavía no hay ingresos en este periodo.</div>'; return; }
-  const R = 58, SW = 20, Cx = 75, Cy = 75, L = 2 * Math.PI * R;
+  const R = 56, SW = 27, Cx = 75, Cy = 75, L = 2 * Math.PI * R;
   let off = 0, arcs = '';
   const shown = parts.filter(p => p.value > 0);
   for (const p of shown) {
@@ -1083,13 +1099,23 @@ const SER = {
 const legend = keys => `<div class="legend">${keys.map(k => `<span><i style="background:${SER[k].color}"></i>${SER[k].label}</span>`).join('')}</div>`;
 
 /* ---------- Piezas comunes de la interfaz ---------- */
-const kpi = ({ label, value, sub = '', icon = '', tone = '', cls = '' }) =>
-  `<div class="kpi ${cls}"><div class="head"><span>${esc(label)}</span>${icon ? `<span class="ico ${tone}">${icon}</span>` : ''}</div><div class="val">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+// Bloque de color con una cifra. k = color: verde, azul, rosa, naranja, rojo, violeta, amarillo o nada (gris tranquilo).
+// spark = beneficio, costes… de los últimos meses (el último es el actual). delta = comparación con el mes anterior.
+const kpi = ({ label, value, sub = '', k = '', cls = '', spark = null, delta = '' }) =>
+  `<div class="kpi ${k ? 'k-' + k : 'calma'} ${cls}"><div class="head"><span>${esc(label)}</span>${spark ? sparkHtml(spark) : ''}</div><div class="val">${big(value)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${delta}</div>`;
+const sparkHtml = vals => { const top = Math.max(1, ...vals.map(Math.abs)); return `<span class="spark" aria-hidden="true">${vals.map((v, i) => `<i class="${i === vals.length - 1 ? 'on' : ''}" style="height:${Math.max(6, Math.round(Math.abs(v) / top * 100))}%;--i:${i}"></i>`).join('')}</span>`; };
+// «▲ 12 % que noviembre a día 29». bueno = si subir es bueno (true), malo (false) o ni una cosa ni otra (null).
+function deltaHtml(now, before, when, bueno = true) {
+  if (!before) return '';
+  const pc = Math.round((now - before) / Math.abs(before) * 100);
+  const cls = bueno === null || !pc ? '' : (pc > 0) === bueno ? ' up' : ' down';
+  return `<div class="dl-c"><b class="dt${cls}">${pc > 0 ? '▲' : pc < 0 ? '▼' : '='} ${Math.abs(pc)} %</b> ${pc > 0 ? 'más' : pc < 0 ? 'menos' : 'igual'} que ${esc(when)}</div>`;
+}
 const thSort = (label, key, st, cls = '') => {
   const on = st.sort === key;
   return `<th class="${cls} ${on ? 'sorted' : ''}" aria-sort="${on ? (st.dir < 0 ? 'descending' : 'ascending') : 'none'}"><button type="button" data-sort="${key}">${esc(label)}<span class="arr">${on && st.dir > 0 ? '▲' : '▼'}</span></button></th>`;
 };
-const emptyBox = (title, text, actions = '') => `<div class="empty"><div class="badge-i">${ICON.box}</div><h3>${esc(title)}</h3><p>${text}</p>${actions ? `<div class="row" style="justify-content:center">${actions}</div>` : ''}</div>`;
+const emptyBox = (title, text, actions = '') => `<div class="empty"><h3>${esc(title)}</h3><p>${text}</p>${actions ? `<div class="row" style="justify-content:center">${actions}</div>` : ''}</div>`;
 // Los 12 meses de cada año con datos y del año actual, aunque estén vacíos, para ir rellenándolos.
 const yearMonths = keys => {
   const yrs = [...new Set([curMonth().slice(0, 4), ...keys.filter(Boolean).map(k => k.slice(0, 4))])].sort();
@@ -1129,39 +1155,274 @@ function render() {
   const tc = $('#tabCalN'); tc.hidden = !hoy; tc.textContent = hoy; tc.title = 'Anotaciones de hoy sin hacer';
   const avail = d.inv.disponibles + d.inv.reservados;
   const tm = $('#tabMovN'); tm.hidden = !avail; tm.textContent = avail; tm.title = 'Móviles sin vender';
-  tm.style.background = 'var(--blue-bg)'; tm.style.color = 'var(--blue)';
   const v = VIEWS[S.tab];
   const main = $('#main');
+  // Al entrar en una sección las cifras suben y las gráficas se dibujan. Si se repinta a mitad, sigue por donde iba.
+  if (S.mounted !== S.tab) { S.t0 = performance.now(); clearTimeout(S.tIn); S.tIn = setTimeout(() => document.documentElement.classList.remove('entra'), 1500); }
+  const ms = performance.now() - S.t0;
+  document.documentElement.classList.toggle('entra', ms < 1450);
+  document.documentElement.style.setProperty('--t0', `-${Math.round(ms)}ms`);
   if (S.mounted !== S.tab) {
     main.innerHTML = `<section class="view" id="view-${S.tab}">${v.shell()}</section>`;
     v.bind?.(main.firstElementChild);
     S.mounted = S.tab;
   }
+  renderCover(v, d);
   v.update(main.firstElementChild, d);
+  if (ms < 900) countUp();
+  if (ms < 5) alVerse(main);
 }
+// En el móvil casi todas las gráficas quedan más abajo: cada una se dibuja cuando se llega a ella.
+let ojo = null;
+function alVerse(root) {
+  ojo?.disconnect();
+  if (lessMotion.matches || !window.IntersectionObserver) return;
+  ojo = new IntersectionObserver(es => es.forEach(({ isIntersecting, target: el }) => {
+    if (!isIntersecting) return;
+    ojo.unobserve(el);
+    el.style.setProperty('--t0', '0ms');
+    el.classList.add('entra');
+    setTimeout(() => { el.classList.remove('entra'); el.style.removeProperty('--t0'); }, 1600);
+  }));
+  $$('.chart, .kpi', root).forEach(el => { if (el.getBoundingClientRect().top > innerHeight) ojo.observe(el); });
+}
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// Las cifras grandes de la portada suben desde cero hasta su valor.
+function countUp() {
+  if (lessMotion.matches) return;
+  const els = $$('header.top [data-n]').map(el => ({ el, fin: el.innerHTML, n: +el.dataset.n, e: 'eur' in el.dataset }));
+  const paso = now => {
+    const k = Math.min(1, (now - S.t0) / 850), q = 1 - (1 - k) ** 4;
+    for (const o of els) if (o.el.isConnected) o.el.innerHTML = k === 1 ? o.fin : o.e ? big(eur(Math.round(o.n * q))) : String(Math.round(o.n * q));
+    if (k < 1) requestAnimationFrame(paso);
+  };
+  if (els.length) paso(performance.now());
+}
+// Portada: el nombre de la sección en grande y al lado la cifra que más importa en ella.
+function renderCover(v, d) {
+  document.documentElement.dataset.seccion = S.tab; // da el color de la sección
+  $('#coverTitle').textContent = v.title();
+  const rep = $('#btnAddRep'), mov = $('#btnAddMov'), main = S.tab === 'mov' ? mov : rep;
+  for (const b of [rep, mov]) b.classList.toggle('primary', b === main);
+  $('#coverFig').innerHTML = v.cover(d);
+  const sc = $('#coverScene'), x = $('.shelf', sc)?.scrollLeft || 0;
+  sc.innerHTML = v.scene?.(d) || '';
+  if (x) $('.shelf', sc)?.scrollTo({ left: x, behavior: 'instant' });
+}
+// n = la cifra sin formato (céntimos si es dinero), para que suba al entrar.
+const coverNum = (value, label, sub = '', n = null) => `<div class="cf"><b class="cf-n${/€/.test(value) ? ' eur' : ''}${/^[-−]/.test(value) ? ' neg' : ''}"${n == null ? '' : ` data-n="${n}"${/€/.test(value) ? ' data-eur' : ''}`}>${big(value)}</b><span class="cf-l">${esc(label)}</span>${sub ? `<span class="cf-s">${esc(sub)}</span>` : ''}</div>`;
 window.addEventListener('resize', debounce(() => { if (S.ready) render(); }, 200));
 // Cada minuto: los colores del calendario dependen de la hora (hora pasada, día pasado).
 setInterval(() => { if (S.ready && S.tab === 'cal' && !layerStack.length) render(); }, 60000);
 
+/* ---------- META Y PROGRESO DEL MES ---------- */
+const mesL = k => k ? MONTHS[+k.slice(5, 7) - 1].toLowerCase() : '';
+const progressNow = d => C.progress(d.ops, d.months, todayISO(), S.meta);
+const metaName = p => !p.objetivo ? 'Sin meta' : p.modo === 'fija' ? 'La que has puesto tú' : p.modo === 'mejor' ? `Igualar tu mejor mes, ${mesL(p.ref)}` : `Igualar ${mesL(p.ref)}`;
+
+// Una frase: cómo va el mes y qué falta.
+function progressText(p) {
+  if (!p.objetivo) return 'Pon una meta y verás a dónde tienes que llegar este mes.';
+  if (p.lograda) {
+    const extra = p.hecho - p.objetivo;
+    return extra ? `Meta conseguida. Llevas <b class="c-g">${eur(extra)}</b> por encima.` : 'Meta conseguida, justo en el objetivo.';
+  }
+  const fin = p.modo === 'fija' ? 'para llegar a tu meta' : p.modo === 'mejor' ? `para igualar ${mesL(p.ref)}, tu mejor mes` : `para igualar ${mesL(p.ref)} y seguir creciendo`;
+  return `Te faltan <b>${eur(p.falta)}</b> ${fin}.`;
+}
+
+// El camino a la meta: una barra desde cero, lo que llevas, a dónde llegas a este ritmo, la meta y tu récord.
+function roadHtml(p, best) {
+  if (!p.objetivo) return '';
+  const rec = best && Math.abs(best.benef - p.objetivo) > p.objetivo * .06 ? best : null;
+  const top = Math.max(p.objetivo, rec?.benef || 0, p.ritmo || 0, p.hecho) * 1.03;
+  const at = v => Math.max(0, Math.min(100, v / top * 100)).toFixed(2);
+  const pct = Math.round(p.pct * 100), w = +at(p.hecho);
+  // El porcentaje va donde no tape la meta: al final de lo que llevas; con la meta ya pasada, al principio.
+  const g = +at(p.objetivo), fin = Math.max(w, +at(p.ritmo || 0));
+  const [cls, sitio] = p.lograda ? (g >= 34 ? ['', 'left:0'] : fin < 74 ? [' out', `left:${fin}%`] : [' chip', 'left:0']) : w < 14 ? [' out', `left:${w}%`] : ['', `right:${100 - w}%`];
+  const mark = (cls, v, l) => `<span class="rd-m ${cls}${+at(v) > 55 ? ' fin' : ''}" style="left:${at(v)}%"><em>${l}</em> ${esc(eur(v))}</span>`;
+  return `<div class="road" role="img" aria-label="${esc(`Llevas el ${pct} % de la meta.`)}">
+    <div class="rd-top">${mark('goal', p.objetivo, 'Meta')}</div>
+    <div class="rd-b">${p.ritmo != null && p.ritmo > p.hecho ? `<i class="rd-pace" style="width:${at(p.ritmo)}%"></i>` : ''}<i class="rd-done" style="width:${w}%"></i>${(p.lograda ? [] : [25, 50, 75]).filter(q => at(p.objetivo * q / 100) < w - 14 || at(p.objetivo * q / 100) > w).map(q => `<i class="rd-q" style="left:${at(p.objetivo * q / 100)}%"></i>`).join('')}<i class="rd-goal" style="left:${at(p.objetivo)}%"></i>${rec ? `<i class="rd-best" style="left:${at(rec.benef)}%"></i>` : ''}
+      <b class="rd-p${cls}" style="${sitio}">${pct} %</b></div>
+    <div class="rd-bot">${rec ? mark('best', rec.benef, `Tu récord, ${mesL(rec.mes)}`) : ''}<span class="rd-k"><i class="k1"></i>Lo que llevas</span>${p.ritmo != null && p.ritmo > p.hecho ? '<span class="rd-k"><i class="k2"></i>A este ritmo</span>' : ''}</div>
+  </div>`;
+}
+
+function progressHtml(p, prev, best) {
+  const dif = p.ritmo == null ? 0 : p.ritmo - p.objetivo;
+  const llegada = p.lograda ? p.cum.findIndex(v => v >= p.objetivo) + 1 : 0;
+  const tile = (l, v, s, k = '', extra = '') => `<div class="pt ${k}"><span class="pt-l">${l}</span><b class="pt-v">${v}</b><span class="pt-s">${s}</span>${extra}</div>`;
+  // Lo mismo, pero contra el mes anterior el mismo día.
+  const antes = p.prev ? p.prev[Math.min(p.dia, p.prev.length) - 1] : 0, va = p.hecho - antes;
+  return `
+    <div class="pg-lead">
+      <span class="pg-l">Beneficio del mes</span>
+      <b class="pg-n${p.hecho < 0 ? ' neg' : ''}" data-n="${p.hecho}" data-eur>${big(eur(p.hecho))}</b>
+      ${p.prev && antes ? `<span class="pg-d ${va >= 0 ? 'up' : 'down'}"><b>${va >= 0 ? '▲' : '▼'} ${eur(Math.abs(va))}</b> ${va >= 0 ? 'más' : 'menos'} que en ${mesL(p.prevMes)} a día ${p.dia}</span>` : ''}
+      <p class="pg-t">${progressText(p)}</p>
+    </div>
+    <div class="pg-chart">
+      <div class="pg-h"><h2>Progreso del mes</h2><div class="pg-leg">
+        <span><i class="lk now"></i>${esc(MONTHS[+p.mes.slice(5) - 1])}</span>${p.prevMes ? `<span><i class="lk prev"></i>${esc(MONTHS[+p.prevMes.slice(5) - 1])}</span>` : ''}${p.ritmo != null ? '<span><i class="lk pace"></i>A este ritmo</span>' : ''}${p.objetivo ? '<span><i class="lk meta"></i>Meta</span>' : ''}</div></div>
+      <div class="plot" id="cProg"></div>
+    </div>
+    ${roadHtml(p, best)}
+    <div class="pg-tiles">
+      ${tile('Meta del mes', p.objetivo ? big(eur(p.objetivo)) : '—', esc(metaName(p)), 't-goal', `<button type="button" class="pt-b" data-meta>${p.objetivo ? 'Cambiar' : 'Poner meta'}</button>`)}
+      ${p.lograda ? tile('Por encima de la meta', big(eur(p.hecho - p.objetivo)), `Conseguida el día ${llegada}`, 't-pace')
+        : tile('Cada día hasta fin de mes', p.objetivo ? big(eur(p.porDia)) : '—', p.quedan === 1 ? 'Hoy es el último día' : `Quedan ${p.quedan} días contando hoy`)}
+      ${tile('A este ritmo acabas en', p.ritmo != null ? big(eur(p.ritmo)) : p.hecho > 0 ? big(eur(p.hecho)) : '—',
+        p.ritmo == null ? (p.hecho > 0 ? 'Hoy se cierra el mes' : 'Se calcula con el primer beneficio') : !p.objetivo ? 'Con la media de cada día' : dif >= 0 ? `${eur(dif)} por encima de la meta` : `${eur(-dif)} por debajo de la meta`, 't-pace')}
+      ${tile('Por terminar', prev.n ? big(eur(prev.benef)) : '0', prev.n ? `${prev.n} reparaci${prev.n === 1 ? 'ón' : 'ones'} de este mes sin finalizar` : 'Nada a medias este mes', prev.n ? 't-pend' : '')}
+    </div>`;
+}
+
+// Beneficio acumulado día a día, el mes anterior detrás, la meta y a dónde se llega al ritmo actual.
+function progressChart(el, p) {
+  const W = Math.max(260, el.clientWidth || 600), H = Math.max(260, el.clientHeight || 380);
+  const small = W < 480;
+  const dayH = small ? 46 : 62;                                   // franja de abajo: lo ganado cada día
+  const pad = { l: small ? 54 : 58, r: 12, t: 26, b: 26 + dayH + 20 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const prev = p.prev ? Array.from({ length: p.dias }, (_, i) => p.prev[i === p.dias - 1 ? p.prev.length - 1 : Math.min(i, p.prev.length - 1)]) : null;
+  const vals = [0, p.objetivo, p.ritmo || 0, ...p.cum, ...(prev || [])];
+  const ticks = niceTicks(Math.min(...vals), Math.max(...vals, 10000), small ? 3 : 4);
+  const lo = ticks[0], hi = ticks.at(-1);
+  const y = v => pad.t + ih - ((v - lo) / (hi - lo)) * ih;
+  const x = d => pad.l + iw * d / p.dias;                       // día 0 = antes de empezar el mes
+  const path = (arr, n) => 'M' + [[0, 0], ...arr.slice(0, n).map((v, i) => [i + 1, v])].map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join('L');
+  const n = p.corte, mesN = MONTHS[+p.mes.slice(5) - 1].toLowerCase();
+  const finY = y(p.objetivo);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(`Progreso de ${mesN}: ${eur(p.hecho)} el día ${p.dia}.` + (p.objetivo ? ` Meta: ${eur(p.objetivo)}.` : '') + (p.ritmo != null ? ` A este ritmo acabaría en ${eur(p.ritmo)}.` : ''))}"><g class="grid">`;
+  for (const t of ticks) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" class="${t === 0 ? 'zero' : ''}"/><text x="${pad.l - 8}" y="${y(t) + 3.5}" text-anchor="end">${esc(axisEur(t))}</text>`;
+  s += '</g>';
+  const marks = small ? [1, 10, 20, p.dias] : [1, 5, 10, 15, 20, 25, p.dias];
+  for (const d of marks) if (Math.abs(x(d) - x(p.dia)) > (small ? 34 : 30)) s += `<text x="${x(d)}" y="${H - 7}" text-anchor="${d === p.dias ? 'end' : 'middle'}">${d}</text>`;
+  const dd = p.cum.map((v, i) => v - (i ? p.cum[i - 1] : 0)), dMax = Math.max(1, ...dd), dMin = Math.min(0, ...dd), base = H - 26, dy = v => (v - dMin) / (dMax - dMin) * dayH;
+  const bw = Math.max(3, Math.min(20, iw / p.dias * .62)), z = base - dy(0), rey = dd.indexOf(dMax);
+  s += `<g class="dias"><text x="${pad.l - 8}" y="${base - dayH / 2 + 4}" text-anchor="end">${small ? 'Al día' : 'Cada día'}</text>`;
+  for (let d = 1; d <= p.dias; d++) {
+    const v = dd[d - 1];
+    s += v ? `<path class="bar${v < 0 ? ' neg' : d - 1 === rey ? ' rey' : ''}" style="--i:${d}" d="${barPath(x(d) - bw / 2, z, base - dy(v), bw, 3)}"/>` : `<rect class="cero" x="${x(d) - bw / 2}" y="${z - 2}" width="${bw}" height="2" rx="1"/>`;
+  }
+  if (dMax > 1 && !small) s += `<text class="rey-t" x="${Math.min(x(rey + 1), W - pad.r - 24)}" y="${base - dayH - 4}" text-anchor="middle">${esc(axisEur(dMax))}</text>`;
+  s += '</g><g class="vivo">';
+  s += `<line class="hoy" x1="${x(p.dia)}" x2="${x(p.dia)}" y1="${y(p.cum[p.dia - 1])}" y2="${pad.t + ih}"/><text class="hoy-t" x="${Math.min(x(p.dia), W - pad.r - 10)}" y="${H - 7}" text-anchor="middle">Hoy</text>`;
+  if (prev) s += `<path class="l-prev" d="${path(prev, p.dias)}"/>`;
+  s += `<path class="l-area" d="${path(p.cum, n)}L${x(n).toFixed(1)},${y(0).toFixed(1)}Z"/>`;
+  if (p.ritmo != null) s += `<path class="l-pace" d="M${x(n)},${y(p.hecho)}L${x(p.dias)},${y(p.ritmo)}"/>`;
+  s += `<path class="l-now" d="${path(p.cum, n)}"/></g>`;
+  if (p.objetivo) s += `<line class="l-meta" x1="${pad.l}" x2="${x(p.dias)}" y1="${finY}" y2="${finY}"/><circle class="m-meta late" cx="${x(p.dias)}" cy="${finY}" r="6.5"/><circle class="m-meta" cx="${x(p.dias)}" cy="${finY}" r="6.5"/><circle class="m-meta-in" cx="${x(p.dias)}" cy="${finY}" r="2.5"/><text class="t-meta" x="${pad.l + 4}" y="${finY - 9}">Meta: ${esc(eur(p.objetivo))}</text>`;
+  s += `<circle class="m-pulse" cx="${x(n)}" cy="${y(p.hecho)}" r="6"/><circle class="m-now" cx="${x(n)}" cy="${y(p.hecho)}" r="6"/>`;
+  s += '<circle class="xd" r="5" visibility="hidden"/>';
+  for (let d = 1; d <= p.dias; d++) s += `<rect class="hit" data-i="${d}" x="${x(d) - iw / p.dias / 2}" y="${pad.t}" width="${iw / p.dias}" height="${H - 26 - pad.t}"/>`;
+  s += '</svg>';
+  el.innerHTML = s;
+  const svg = el.querySelector('svg'), xd = svg.querySelector('.xd');
+  const at = d => d <= n ? p.cum[d - 1] : p.ritmo != null ? Math.round(p.hecho + (p.ritmo - p.hecho) * (d - n) / (p.dias - n)) : null;
+  el.addEventListener('hover-i', e => {
+    const d = e.detail, v = d > 0 ? at(d) : null;
+    if (v == null) { xd.setAttribute('visibility', 'hidden'); return; }
+    xd.setAttribute('cx', x(d)); xd.setAttribute('cy', y(v)); xd.setAttribute('visibility', 'visible');
+  });
+  attachTips(el, svg, d => {
+    const v = at(d), rows = [];
+    if (d <= n) {
+      const hoy = p.cum[d - 1] - (d > 1 ? p.cum[d - 2] : 0);
+      rows.push(['Llevabas', eur(v)], ['Ese día', (hoy > 0 ? '+' : '') + eur(hoy)]);
+      if (d === p.dia) rows[0][0] = 'Llevas';
+    } else if (v != null) rows.push(['A este ritmo', eur(v)]);
+    if (prev) rows.push([`${MONTHS[+p.prevMes.slice(5) - 1]}, mismo día`, eur(prev[d - 1])]);
+    if (p.objetivo) rows.push(['Meta', eur(p.objetivo)]);
+    return { html: tipHtml(`${d} de ${mesN}`, rows), x: x(d), y: y(v ?? p.hecho) };
+  });
+}
+
+function openMeta() {
+  const d = derived(), mk = curMonth(), cur = S.meta?.modo || 'anterior';
+  const g = m => C.goalFor(d.months, mk, { modo: m });
+  const a = g('anterior'), b = g('mejor');
+  const val = x => x.objetivo ? `<b class="mo-v">${eur(x.objetivo)}</b>` : '<b class="mo-v muted">Sin datos aún</b>';
+  const m = openLayer(`
+    <div class="modal-h"><h2>Meta del mes</h2><button class="icon-btn sm" type="button" data-close aria-label="Cerrar">${ICON.x}</button></div>
+    <form class="modal-b" novalidate>
+      <p style="margin:0;color:var(--fg-2)">Es la línea a la que tiene que llegar el beneficio antes de que acabe el mes. Se comparte con todos tus dispositivos.</p>
+      <div class="mo" role="radiogroup" aria-label="Qué meta quieres">
+        <label><input type="radio" name="modo" value="anterior" ${cur === 'anterior' ? 'checked' : ''}><span><b>Igualar el mes anterior</b><small>${a.ref ? `Ahora, ${esc(mesL(a.ref))}. Cambia sola cada mes.` : 'Cambia sola cada mes.'}</small></span>${val(a)}</label>
+        <label><input type="radio" name="modo" value="mejor" ${cur === 'mejor' ? 'checked' : ''}><span><b>Igualar tu mejor mes</b><small>${b.ref ? `Hasta ahora, ${esc(monthName(b.ref).toLowerCase())}.` : 'Sube cuando bates tu récord.'}</small></span>${val(b)}</label>
+        <label><input type="radio" name="modo" value="fija" ${cur === 'fija' ? 'checked' : ''}><span><b>Una cantidad fija</b><small>La misma todos los meses hasta que la cambies.</small></span></label>
+      </div>
+      <div id="moFija">${moneyField('importe', 'Beneficio al que quieres llegar', S.meta?.importe)}</div>
+      <div class="form-alert"></div>
+    </form>
+    <div class="modal-f"><button class="btn" data-close type="button">Cancelar</button><button class="btn primary" type="button" data-save>${ICON.check}Guardar meta</button></div>`, { cls: 'narrow' });
+  const form = m.querySelector('form'), inp = form.elements.importe;
+  const sync = () => { m.querySelector('#moFija').hidden = form.elements.modo.value !== 'fija'; };
+  form.addEventListener('change', e => { sync(); if (e.target.value === 'fija') inp.focus(); });
+  sync();
+  const save = async () => {
+    const modo = form.elements.modo.value;
+    const n = parseMoney(inp.value);
+    const bad = modo === 'fija' && (n === null || isNaN(n) || n <= 0);
+    fgErr(form, 'importe', bad ? (n === null || n === 0 ? 'Escribe la cantidad' : 'Importe no válido (ej.: 1.500)') : '');
+    if (bad) { inp.focus(); return; }
+    closeLayer();
+    await saveMeta({ modo, importe: n && !isNaN(n) ? n : null });
+  };
+  m.querySelector('[data-save]').addEventListener('click', save);
+  form.addEventListener('submit', e => { e.preventDefault(); save(); });
+}
+async function saveMeta(meta) {
+  Sync.write(...META_KEY.split('/'), { ...meta, actualizado_en: new Date().toISOString() });
+  rebuild(); render();
+  savedToast(await Sync.flush(), 'Cambio de meta guardado');
+}
+
+/* ---------- En qué se va cada euro y qué deja más ---------- */
+const bestBefore = d => { const mk = curMonth(), g = C.goalFor(d.months, mk, { modo: 'mejor' }); return g.ref ? { mes: g.ref, benef: g.objetivo } : null; };
+function flowHtml(t) {
+  if (!t.fact) return '<div class="chart-empty">Cuando termines la primera reparación o vendas un móvil, aquí verás en qué se va cada euro.</div>';
+  const parts = [
+    ['Beneficio de reparaciones', t.repBenef, 'var(--violet)'], ['Beneficio de móviles', t.movBenef, 'var(--yellow)'],
+    ['Piezas', t.repPieza, 'var(--pink)'], ['Compra de móviles', t.movCompra, '#e0529d'], ['Otros costes', t.repOtros + t.movOtros, '#8f8d9b'],
+  ];
+  const suma = parts.reduce((a, p) => a + Math.max(0, p[1]), 0), queda = Math.round(t.benef / t.fact * 100);
+  return `<p class="fl-t">${queda > 0 ? `De cada 100 € que facturas te quedan <b>${queda} €</b>` : 'De momento los costes se comen lo que facturas'}</p>
+    <div class="fl-b" aria-hidden="true">${parts.filter(p => p[1] > 0).map((p, i) => { const w = p[1] / suma * 100; return `<i style="--w:${w.toFixed(2)};--c:${p[2]};--i:${i}">${w >= 9 ? `<b>${Math.round(p[1] / t.fact * 100)} €</b>` : ''}</i>`; }).join('')}</div>
+    <dl class="fl-l">${parts.map(p => `<div><dt><i style="background:${p[2]}"></i>${p[0]}</dt><dd${p[1] < 0 ? ' class="c-r"' : ''}>${eur(p[1])}</dd></div>`).join('')}</dl>`;
+}
+function rankHtml(ops) {
+  const all = C.ranking(ops), list = all.slice(0, 5), top = Math.max(1, ...list.map(e => e.benef));
+  if (!list.length) return '<div class="chart-empty">Todavía no hay operaciones terminadas en este periodo.</div>';
+  return `<ol class="rk">${list.map((e, i) => `<li style="--c:${e.nombre === 'Sin detallar' ? '#8f8d9b' : e.kind === 'mov' ? 'var(--yellow)' : 'var(--violet)'};--w:${Math.max(1.5, e.benef / top * 100).toFixed(1)}%;--i:${i}"><span class="rk-n">${esc(e.nombre)}</span><b class="rk-v${e.benef < 0 ? ' c-r' : ''}">${eur(e.benef)}</b><i class="rk-b"></i><span class="rk-s">${e.n} ${e.kind === 'mov' ? (e.n === 1 ? 'vendido' : 'vendidos') : (e.n === 1 ? 'hecha' : 'hechas')} · ${eur(Math.round(e.benef / e.n))} cada ${e.kind === 'mov' ? 'uno' : 'una'}</span></li>`).join('')}</ol>`;
+}
+
 /* ---------- DASHBOARD ---------- */
+const periodSwitch = () => '<div class="seg-switch" id="donutSw"><button type="button" data-v="mes">Este mes</button><button type="button" data-v="total">Todo</button></div>';
 VIEWS.dash = {
+  title: () => monthName(curMonth()),
+  cover: d => progressHtml(progressNow(d), C.forecast(S.rep, r => C.monthOf(r.fecha) === curMonth()), bestBefore(d)),
   shell: () => `
-    <div class="sec-h"><div><h2 id="dTitle"></h2><p>Cifras del mes en curso calculadas con los registros guardados.</p></div></div>
     <div id="dEmpty"></div>
-    <section class="kpis" id="dK1"></section>
-    <section class="kpis" id="dK2"></section>
-    <section class="kpis" id="dK3"></section>
+    <section class="kpis" id="dK1" aria-label="Dinero de este mes"></section>
     <div class="charts">
-      <div class="panel chart"><div class="chart-h"><h3>Facturación, costes y beneficio</h3><span>Últimos 12 meses</span></div>${legend(['fact', 'cost', 'ben'])}<div class="plot" id="cFCB"></div></div>
-      <div class="panel chart"><div class="chart-h"><h3>Ingresos por actividad</h3><div class="seg-switch" id="donutSw"><button type="button" data-v="mes">Este mes</button><button type="button" data-v="total">Todo</button></div></div><div id="cDonut"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>En qué se va cada euro</h3>${periodSwitch()}</div><div id="cFlow"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Lo que más dinero te deja</h3><span data-periodo></span></div><div id="cRank"></div></div>
+    </div>
+    <section class="kpis" id="dK2" aria-label="Por actividad"></section>
+    <div class="charts">
+      <div class="panel chart"><div class="chart-h"><h3>Beneficio mes a mes</h3><span data-rango></span></div><div class="plot" id="cBen"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Ingresos por actividad</h3><span data-periodo></span></div><div id="cDonut"></div></div>
     </div>
     <div class="charts even">
-      <div class="panel chart"><div class="chart-h"><h3>Evolución mensual del beneficio</h3><span>Últimos 12 meses</span></div><div class="plot" id="cBen"></div></div>
-      <div class="panel chart"><div class="chart-h"><h3>Beneficio de reparaciones y de móviles</h3><span>Últimos 12 meses</span></div>${legend(['rep', 'mov'])}<div class="plot" id="cAct"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Facturación, costes y beneficio</h3><span data-rango></span></div>${legend(['fact', 'cost', 'ben'])}<div class="plot" id="cFCB"></div></div>
+      <div class="panel chart"><div class="chart-h"><h3>Reparaciones y móviles</h3><span data-rango></span></div>${legend(['rep', 'mov'])}<div class="plot" id="cAct"></div></div>
     </div>
     <div class="charts even">
-      <div class="panel"><div class="toolbar"><div class="chart-h"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Pendiente de cobrar</h3><span id="pendTot"></span></div></div><div class="table-wrap cardify" id="dPend"></div></div>
-      <div class="panel"><div class="toolbar"><div class="chart-h"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Últimas operaciones</h3><button class="link-btn" data-go="total" type="button">Ver todas</button></div></div><div class="table-wrap cardify" id="dLast"></div></div>
+      <div class="panel"><div class="toolbar"><div class="chart-h"><h3>Pendiente de cobrar</h3><span id="pendTot"></span></div></div><div class="table-wrap cardify" id="dPend"></div></div>
+      <div class="panel"><div class="toolbar"><div class="chart-h"><h3>Últimas operaciones</h3><button class="link-btn" data-go="total" type="button">Ver todas</button></div></div><div class="table-wrap cardify" id="dLast"></div></div>
     </div>`,
   bind(root) {
     root.addEventListener('click', e => {
@@ -1176,49 +1437,53 @@ VIEWS.dash = {
     const mk = curMonth();
     const t = d.months.get(mk) || C.emptyTotals();
     const all = C.totals(d.ops);
-    $('#dTitle', root).textContent = 'Resumen de ' + monthName(mk);
+    const p = progressNow(d);
+    progressChart($('#cProg'), p);
     const noData = !S.rep.length && !S.mov.length;
     $('#dEmpty', root).innerHTML = noData ? `<div class="panel">${emptyBox('Todavía no hay operaciones', 'Las cifras y los gráficos se calculan solo con lo que registres. Empieza añadiendo una reparación o un móvil: aparecerá al momento en todos los dispositivos.',
       '<button class="btn" data-add="rep" type="button">Añadir reparación</button><button class="btn primary" data-add="mov" type="button">Añadir móvil</button>')}</div>` : '';
-    const prevMes = C.forecast(S.rep, r => C.monthOf(r.fecha) === mk);
-    const share = t.benef > 0 ? Math.round(Math.max(0, t.repBenef) / (Math.max(0, t.repBenef) + Math.max(0, t.movBenef) || 1) * 100) : 0;
+    const get = k => d.months.get(k) || C.emptyTotals();
+    // Comparado con el mes anterior con datos, hasta el mismo día.
+    const pm = p.prevMes, dia = p.dia, antes = pm ? C.totals(d.ops, o => o.mes === pm && +o.fecha.slice(8, 10) <= dia) : null;
+    const when = pm ? `en ${mesL(pm)} a día ${Math.min(dia, C.daysIn(pm))}` : '';
+    const six = C.lastMonths(mk, 6), sp = f => six.map(k => f(get(k)));
     $('#dK1', root).innerHTML =
-      kpi({ label: 'Beneficio neto del mes', value: eur(t.benef), icon: ICON.trend, tone: 'g', cls: 'hero' + (t.benef < 0 ? ' neg' : ''),
-        sub: `<div style="flex:1;display:flex;flex-direction:column;gap:7px"><div class="split"><span style="width:${share}%;background:var(--s-rep)"></span><span style="width:${t.benef > 0 ? 100 - share : 0}%;background:var(--s-mov)"></span></div><div class="legend"><span><i style="background:var(--s-rep)"></i>Reparaciones ${esc(eur(t.repBenef))}</span><span><i style="background:var(--s-mov)"></i>Móviles ${esc(eur(t.movBenef))}</span></div></div>` })
-      + kpi({ label: 'Facturación del mes', value: eur(t.fact), icon: ICON.euro, tone: 'b', sub: `Cobrado ${esc(eur(t.cobrado))}` })
-      + kpi({ label: 'Costes del mes', value: eur(t.costes), icon: ICON.cost, tone: 'r', sub: `Piezas ${esc(eur(t.repPieza))} · compra móviles ${esc(eur(t.movCompra))}` });
-    $('#dK2', root).innerHTML =
-      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), icon: ICON.wrench, tone: 'v', sub: `Facturado ${esc(eur(t.repFact))}` })
-      + kpi({ label: 'Beneficio de venta de móviles', value: eur(t.movBenef), icon: ICON.phone, tone: 'y', sub: `Ventas ${esc(eur(t.movFact))}` })
-      + kpi({ label: 'Reparaciones hechas este mes', value: String(t.repN), icon: ICON.wrench, sub: prevMes.n ? `${prevMes.n} más sin finalizar` : 'Finalizadas' })
-      + kpi({ label: 'Móviles vendidos del mes', value: String(t.movN), icon: ICON.phone, sub: t.movN ? `Media ${esc(eur(Math.round(t.movBenef / t.movN)))} de beneficio` : 'Ninguno todavía' });
+      kpi({ label: 'Facturación del mes', value: eur(t.fact), k: 'azul', sub: `${t.n} operaci${t.n === 1 ? 'ón' : 'ones'} terminada${t.n === 1 ? '' : 's'}`, spark: sp(x => x.fact), delta: antes ? deltaHtml(t.fact, antes.fact, when) : '' })
+      + kpi({ label: 'Costes del mes', value: eur(t.costes), k: 'rosa', sub: `Piezas ${esc(eur(t.repPieza))} · compra móviles ${esc(eur(t.movCompra))}`, spark: sp(x => x.costes), delta: antes ? deltaHtml(t.costes, antes.costes, when, null) : '' })
+      + kpi({ label: 'Cobrado este mes', value: eur(t.cobrado), k: 'verde', sub: `De ${esc(eur(t.fact))} facturados`, spark: sp(x => x.cobrado), delta: antes ? deltaHtml(t.cobrado, antes.cobrado, when) : '' })
+      + kpi({ label: 'Dinero pendiente de cobrar', value: eur(all.pendiente), k: all.pendiente ? 'naranja' : '', sub: all.pendiente ? `Reparaciones ${esc(eur(all.repPend))} · móviles ${esc(eur(all.movPend))}` : 'Todo cobrado' });
     const pendRep = S.rep.filter(r => r.estado !== 'finalizada');
     const prev = C.forecast(S.rep);
-    $('#dK3', root).innerHTML =
-      kpi({ label: 'Dinero pendiente de cobrar', value: eur(all.pendiente), icon: ICON.wallet, tone: 'o', sub: `Reparaciones ${esc(eur(all.repPend))} · móviles ${esc(eur(all.movPend))}` })
-      + kpi({ label: 'Reparaciones pendientes', value: String(pendRep.length), icon: ICON.clock, tone: 'o', sub: `${pendRep.filter(r => r.estado === 'en_proceso').length} en proceso · beneficio previsto ${esc(eur(prev.benef))}` })
-      + kpi({ label: 'Móviles para vender', value: String(d.inv.disponibles + d.inv.reservados), icon: ICON.box, tone: 'b', sub: `${d.inv.reservados} reservado${d.inv.reservados === 1 ? '' : 's'} · ${esc(eur(d.inv.invertido))} invertidos` })
-      + kpi({ label: 'Cobrado este mes', value: eur(t.cobrado), icon: ICON.check, tone: 'g', sub: `De ${esc(eur(t.fact))} facturados` });
+    $('#dK2', root).innerHTML =
+      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), k: 'violeta', sub: `${t.repN} hecha${t.repN === 1 ? '' : 's'} este mes · facturado ${esc(eur(t.repFact))}` })
+      + kpi({ label: 'Beneficio de venta de móviles', value: eur(t.movBenef), k: 'amarillo', sub: t.movN ? `${t.movN} vendido${t.movN === 1 ? '' : 's'} · media ${esc(eur(Math.round(t.movBenef / t.movN)))}` : 'Ninguno vendido todavía' })
+      + kpi({ label: 'Reparaciones pendientes', value: String(pendRep.length), sub: `${pendRep.filter(r => r.estado === 'en_proceso').length} en proceso · beneficio previsto ${esc(eur(prev.benef))}` })
+      + kpi({ label: 'Móviles para vender', value: String(d.inv.disponibles + d.inv.reservados), sub: `${d.inv.reservados} reservado${d.inv.reservados === 1 ? '' : 's'} · ${esc(eur(d.inv.invertido))} invertidos` });
 
-    const nMonths = window.innerWidth < 560 ? 6 : 12;
-    const months = C.lastMonths(mk, nMonths);
-    $$('.chart-h > span', root).forEach(sp => { if (/Últimos/.test(sp.textContent)) sp.textContent = `Últimos ${nMonths} meses`; });
-    const get = k => d.months.get(k) || C.emptyTotals();
+    // Los últimos meses, sin los vacíos de antes del primer registro (siempre al menos 6).
+    const first = [...d.months.keys()].sort()[0] || mk;
+    let months = C.lastMonths(mk, window.innerWidth < 560 ? 6 : 12);
+    while (months.length > 6 && months[0] < first) months = months.slice(1);
+    $$('[data-rango]', root).forEach(sp => { sp.textContent = `Últimos ${months.length} meses`; });
     const labels = months.map(k => monthShort(k, k.slice(5) === '01' || k === months[0]));
     const titles = months.map(monthName);
+    barChart($('#cBen', root), { cats: months, labels, tipTitles: titles, series: [{ ...SER.ben, values: months.map(k => get(k).benef) }],
+      ref: p.objetivo ? { value: p.objetivo, label: `Meta: ${eur(p.objetivo)}` } : null,
+      ghost: p.ritmo != null ? { i: months.length - 1, value: p.ritmo, label: 'A este ritmo' } : null, nums: true, height: 320 });
     barChart($('#cFCB', root), { cats: months, labels, tipTitles: titles, series: [
       { ...SER.fact, values: months.map(k => get(k).fact) },
       { ...SER.cost, values: months.map(k => get(k).costes) },
       { ...SER.ben, values: months.map(k => get(k).benef) },
     ] });
-    lineChart($('#cBen', root), { cats: months, labels, tipTitles: titles, values: months.map(k => get(k).benef), color: 'var(--s-ben)', label: 'Beneficio',
-      extraTip: i => [['Operaciones', String(get(months[i]).n)]] });
     barChart($('#cAct', root), { cats: months, labels, tipTitles: titles, series: [
       { ...SER.rep, values: months.map(k => get(k).repBenef) },
       { ...SER.mov, values: months.map(k => get(k).movBenef) },
     ] });
     $$('#donutSw button', root).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === S.dash.donut));
-    const dt = S.dash.donut === 'mes' ? t : all;
+    const esMes = S.dash.donut === 'mes', dt = esMes ? t : all;
+    $$('[data-periodo]', root).forEach(x => { x.textContent = esMes ? monthName(mk) : 'Desde el principio'; });
+    $('#cFlow', root).innerHTML = flowHtml(dt);
+    $('#cRank', root).innerHTML = rankHtml(esMes ? d.ops.filter(o => o.mes === mk) : d.ops);
     donut($('#cDonut', root), [
       { label: 'Reparaciones', color: 'var(--s-rep)', value: dt.repFact, sub: `${dt.repN} reparaci${dt.repN === 1 ? 'ón' : 'ones'}` },
       { label: 'Venta de móviles', color: 'var(--s-mov)', value: dt.movFact, sub: `${dt.movN} vendido${dt.movN === 1 ? '' : 's'}` },
@@ -1249,9 +1514,27 @@ function repMatches(r, q) {
   const hay = norm([r.cliente, r.telefono, r.modelo, r.descripcion, r.notas, fmtDate(r.fecha), r.fecha, REP_ESTADO[r.estado]?.[0], REP_PAGO[r.estado_pago]?.[0], String(r.facturado).replace('.', ',')].join(' '));
   return norm(q).split(/\s+/).every(w => hay.includes(w));
 }
+const PIPE = { pend: ['pendiente', '', false], proc: ['en_proceso', '', false], cobrar: ['finalizada', 'pendiente', false], ok: ['finalizada', 'pagado', true] };
+function pipeFilter(k) {
+  const F = S.repF, [estado, pago, m] = PIPE[k], mes = m ? curMonth() : '';
+  const on = F.estado === estado && F.pago === pago && F.mes === mes;
+  Object.assign(F, { q: '', limit: 100 }, on ? { estado: '', pago: '', mes: '' } : { estado, pago, mes });
+  const q = $('#rq'); if (q) q.value = '';
+  render();
+}
 VIEWS.rep = {
+  title: () => 'Reparaciones',
+  cover: () => { const f = C.forecast(S.rep); return f.n ? coverNum(String(f.n), 'sin finalizar', `${eur(f.benef)} de beneficio previsto`, f.n) : coverNum(String(S.rep.length), 'en total', 'Ninguna a medias', S.rep.length); },
+  // Las cuatro paradas de una reparación. Tocar una filtra la lista.
+  scene: () => {
+    const F = S.repF, mk = curMonth(), sum = (l, f) => l.reduce((a, r) => a + C.cents(r[f]), 0);
+    const pend = S.rep.filter(r => r.estado === 'pendiente'), proc = S.rep.filter(r => r.estado === 'en_proceso');
+    const cob = S.rep.filter(r => r.estado === 'finalizada' && r.estado_pago !== 'pagado'), ok = S.rep.filter(r => r.estado === 'finalizada' && r.estado_pago === 'pagado' && C.monthOf(r.fecha) === mk);
+    const step = (k, l, list, s, c) => { const [e, pg, m] = PIPE[k]; const on = F.estado === e && F.pago === pg && F.mes === (m ? mk : ''); return `<button type="button" class="pp" data-pipe="${k}" aria-pressed="${on}" style="--c:${c}"><b class="pp-n" data-n="${list.length}">${list.length}</b><span class="pp-l">${l}</span><span class="pp-s">${eur(sum(list, 'facturado'))} ${s}</span></button>`; };
+    return `<div class="pipe" role="group" aria-label="Estado de las reparaciones">${step('pend', 'Pendientes', pend, 'previstos', 'var(--orange)')}${step('proc', 'En proceso', proc, 'previstos', 'var(--blue)')}${step('cobrar', 'Por cobrar', cob, 'te deben', 'var(--red)')}${step('ok', `Cobradas en ${mesL(mk)}`, ok, 'cobrados', 'var(--green)')}</div>`;
+  },
   shell: () => `
-    <div class="sec-h"><div><h2>Reparaciones</h2><p id="rSum"></p></div><button class="btn primary" type="button" data-add>${ICON.wrench}Nueva reparación</button></div>
+    <p class="lead" id="rSum"></p>
     <section class="panel">
       <div class="toolbar">
         <div class="row">
@@ -1277,7 +1560,6 @@ VIEWS.rep = {
       const ch = e.target.closest('[data-chip]');
       if (ch) { const k = ch.dataset.chip; F[k] = F[k] === ch.dataset.v ? '' : ch.dataset.v; F.limit = 100; render(); return; }
       const so = e.target.closest('[data-sort]'); if (so) { const k = so.dataset.sort; if (F.sort === k) F.dir *= -1; else { F.sort = k; F.dir = -1; } render(); return; }
-      if (e.target.closest('[data-add]')) { openRepForm(); return; }
       if (e.target.closest('[data-more]')) { F.limit += 200; render(); return; }
       const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); askDelete('rep', del.dataset.del); return; }
       const pay = e.target.closest('[data-pay]'); if (pay) { e.stopPropagation(); markPaid('rep', pay.dataset.pay); return; }
@@ -1302,7 +1584,7 @@ VIEWS.rep = {
     const tot = C.totals(rows.filter(r => r.estado === 'finalizada').map(C.repOp));
     const prev = C.forecast(rows);
     $('#rCount', root).textContent = `${rows.length} de ${S.rep.length} reparaciones`;
-    $('#rSum', root).innerHTML = rows.length ? `${filtered ? 'Según filtros' : 'En total'}, finalizadas: facturado <b class="c-b">${eur(tot.fact)}</b> · costes <b class="c-r">${eur(tot.costes)}</b> · beneficio <b class="c-g">${eur(tot.benef)}</b>${prev.n ? ` · <span class="c-o">${prev.n} sin finalizar, beneficio previsto ${eur(prev.benef)}</span>` : ''}` : 'Registra y controla cada reparación. Solo cuentan en las cifras cuando están finalizadas.';
+    $('#rSum', root).innerHTML = rows.length ? `${filtered ? 'Según filtros' : 'En total'}, finalizadas: facturado <b class="c-b">${eur(tot.fact)}</b> · costes <b class="c-p">${eur(tot.costes)}</b> · beneficio <b class="c-g">${eur(tot.benef)}</b>${prev.n ? ` · <span class="c-o">${prev.n} sin finalizar, beneficio previsto ${eur(prev.benef)}</span>` : ''}` : 'Registra y controla cada reparación. Solo cuentan en las cifras cuando están finalizadas.';
     if (!S.rep.length) { $('#rList', root).innerHTML = emptyBox('Sin reparaciones', 'Añade la primera con «Nueva reparación». El beneficio se calcula solo: facturado − pieza − otros costes.'); return; }
     if (!rows.length) { $('#rList', root).innerHTML = emptyBox('Nada coincide', 'Prueba con otra búsqueda o quita los filtros.'); return; }
     const shown = rows.slice(0, F.limit);
@@ -1336,9 +1618,19 @@ function movMatches(m, q) {
   return norm(q).split(/\s+/).every(w => hay.includes(w));
 }
 VIEWS.mov = {
+  title: () => 'Móviles',
+  cover: d => coverNum(String(d.inv.disponibles + d.inv.reservados), 'para vender', `${eur(d.inv.invertido)} invertidos`, d.inv.disponibles + d.inv.reservados),
+  // Cada móvil sin vender, el que lleva más tiempo primero. Tocar uno lo abre.
+  scene: () => {
+    const hoy = new Date(todayISO() + 'T12:00:00');
+    const list = S.mov.filter(m => m.estado !== 'vendido').map(m => ({ m, dias: m.fecha_compra ? Math.max(0, Math.round((hoy - new Date(m.fecha_compra + 'T12:00:00')) / 864e5)) : 0 })).sort((a, b) => b.dias - a.dias);
+    if (!list.length) return '<p class="sc-0">Ahora mismo no tienes ningún móvil sin vender.</p>';
+    return `<div class="shelf" role="group" aria-label="Móviles sin vender">${list.slice(0, 24).map(({ m, dias }, i) => `<button type="button" class="sh" data-mov="${m.id}" style="--c:${dias > 30 ? 'var(--red)' : dias > 15 ? 'var(--orange)' : 'var(--green)'};--w:${Math.min(100, Math.max(5, dias / 45 * 100)).toFixed(0)}%;--i:${i}">
+      <span class="sh-m">${esc(m.marca)}</span><b class="sh-n">${esc(m.modelo)}</b><span class="sh-p">${eur(C.cents(m.precio_compra) + C.cents(m.costes_adicionales))}<small>${m.estado === 'reservado' ? `Reservado${m.precio_venta != null ? ` por ${esc(eurN(m.precio_venta))}` : ''}` : 'te ha costado'}</small></span>
+      <i class="sh-b"></i><span class="sh-d">${dias === 0 ? 'Comprado hoy' : `${dias} día${dias === 1 ? '' : 's'} sin vender`}</span></button>`).join('')}</div>`;
+  },
   shell: () => `
-    <div class="sec-h"><div><h2>Móviles</h2><p id="mSum">Compra, inventario y venta de teléfonos.</p></div><button class="btn primary" type="button" data-add>${ICON.phone}Nuevo móvil</button></div>
-    <section class="inv" id="mInv"></section>
+    <section class="kpis" id="mInv" aria-label="Inventario"></section>
     <section class="panel">
       <div class="toolbar">
         <div class="row">
@@ -1365,7 +1657,6 @@ VIEWS.mov = {
       if (ch) { const k = ch.dataset.chip; F[k] = F[k] === ch.dataset.v ? '' : ch.dataset.v; F.limit = 100; render(); return; }
       const inv = e.target.closest('[data-inv]'); if (inv) { F.estado = F.estado === inv.dataset.inv ? '' : inv.dataset.inv; F.cobro = inv.dataset.inv === 'cobro' ? 'pend' : F.cobro; if (inv.dataset.inv === 'cobro') F.estado = 'vendido'; render(); return; }
       const so = e.target.closest('[data-sort]'); if (so) { const k = so.dataset.sort; if (F.sort === k) F.dir *= -1; else { F.sort = k; F.dir = -1; } render(); return; }
-      if (e.target.closest('[data-add]')) { openMovForm(); return; }
       if (e.target.closest('[data-more]')) { F.limit += 200; render(); return; }
       const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); askDelete('mov', del.dataset.del); return; }
       const pay = e.target.closest('[data-pay]'); if (pay) { e.stopPropagation(); markPaid('mov', pay.dataset.pay); return; }
@@ -1378,10 +1669,10 @@ VIEWS.mov = {
     const soldT = C.totals(sold.map(C.movOp).filter(Boolean));
     const pendCobro = sold.filter(m => !m.fecha_cobro);
     $('#mInv', root).innerHTML =
-      kpi({ label: 'Disponibles', value: String(d.inv.disponibles), icon: ICON.box, tone: 'b', sub: `${esc(eur(d.inv.invertidoDisp))} invertidos` })
-      + kpi({ label: 'Reservados', value: String(d.inv.reservados), icon: ICON.clock, tone: 'o', sub: `${esc(eur(d.inv.invertidoRes))} invertidos` })
-      + kpi({ label: 'Vendidos', value: String(sold.length), icon: ICON.trend, tone: 'g', sub: `Beneficio ${esc(eur(soldT.benef))}` })
-      + kpi({ label: 'Ventas sin cobrar', value: eur(soldT.pendiente), icon: ICON.wallet, tone: 'r', sub: `${pendCobro.length} móvil${pendCobro.length === 1 ? '' : 'es'}` });
+      kpi({ label: 'Disponibles', value: String(d.inv.disponibles), k: 'azul', sub: `${esc(eur(d.inv.invertidoDisp))} invertidos` })
+      + kpi({ label: 'Reservados', value: String(d.inv.reservados), k: d.inv.reservados ? 'naranja' : '', sub: `${esc(eur(d.inv.invertidoRes))} invertidos` })
+      + kpi({ label: 'Vendidos', value: String(sold.length), k: 'verde', sub: `Beneficio ${esc(eur(soldT.benef))}` })
+      + kpi({ label: 'Ventas sin cobrar', value: eur(soldT.pendiente), k: soldT.pendiente ? 'rojo' : '', sub: `${pendCobro.length} móvil${pendCobro.length === 1 ? '' : 'es'}` });
     const months = yearMonths(S.mov.flatMap(m => [C.monthOf(m.fecha_compra), C.monthOf(m.fecha_venta)])).reverse();
     $('#mMes', root).innerHTML = monthOptions(months, F.mes, 'Todos los meses');
     $('#mSort', root).value = F.sort;
@@ -1442,21 +1733,29 @@ const actSwitch = (id, val) => `<div class="seg-switch" id="${id}">${[['all', 'T
 
 /* ---------- RESUMEN MENSUAL ---------- */
 VIEWS.mes = {
+  title: () => 'Resumen mensual',
+  cover: d => { const y = S.mesF.month.slice(0, 4), t = d.years.get(y) || C.emptyTotals(); return coverNum(eur(t.benef), `de beneficio en ${y}`, `${t.n} operaci${t.n === 1 ? 'ón' : 'ones'} en el año`, t.benef); },
+  // Los 12 meses del año en columnas: tocar una abre ese mes.
+  scene: d => {
+    const F = S.mesF, year = F.month.slice(0, 4), v = MONTHS.map((_, i) => d.months.get(`${year}-${pad2(i + 1)}`)?.benef ?? null);
+    const top = Math.max(1, ...v.map(x => Math.abs(x || 0))), rey = v.indexOf(Math.max(...v.map(x => x ?? -Infinity)));
+    return `<div class="yr"><button class="icon-btn" type="button" data-year="-1" aria-label="Año anterior">${ICON.left}</button><b id="msYear">${year}</b><button class="icon-btn" type="button" data-year="1" aria-label="Año siguiente">${ICON.right}</button><span class="yr-s">Toca un mes para verlo en detalle</span></div>
+    <div class="months" id="msMonths" role="group" aria-label="Mes">${MONTHS.map((n, i) => {
+      const k = `${year}-${pad2(i + 1)}`, b = v[i];
+      return `<button type="button" data-month="${k}" aria-pressed="${k === F.month}" aria-label="${n}: ${b === null ? 'sin operaciones' : esc(eur(b))}" class="${b === null ? 'empty-m' : ''}${b < 0 ? ' neg' : ''}${i === rey && b > 0 ? ' rey' : ''}" style="--h:${b === null ? 0 : Math.max(4, Math.round(Math.abs(b) / top * 100))};--i:${i}"><small>${b === null ? '—' : esc(axisShort(b))}</small><i></i><span>${MONTHS_S[i]}</span></button>`;
+    }).join('')}</div>`;
+  },
   shell: () => `
-    <div class="sec-h"><div><h2 id="msTitle"></h2><p>Los 12 meses del año. Elige uno para ver sus operaciones; los vacíos se rellenan solos al añadir registros con esa fecha.</p></div>
-      <div class="yearbar"><button class="icon-btn" type="button" data-year="-1" aria-label="Año anterior">${ICON.left}</button><b id="msYear"></b><button class="icon-btn" type="button" data-year="1" aria-label="Año siguiente">${ICON.right}</button></div></div>
-    <div class="months" id="msMonths" role="group" aria-label="Mes"></div>
+    <div class="sec-h"><div><h2 id="msTitle"></h2><p id="msVs"></p></div></div>
     <section class="kpis k5" id="msK"></section>
     <section class="breakdown" id="msB"></section>
     <section class="panel">
-      <div class="toolbar"><div class="row" style="justify-content:space-between"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Operaciones del mes</h3>${actSwitch('msAct', S.mesF.act)}</div></div>
+      <div class="toolbar"><div class="row" style="justify-content:space-between"><h3>Operaciones del mes</h3>${actSwitch('msAct', S.mesF.act)}</div></div>
       <div class="table-wrap cardify" id="msList"></div>
     </section>`,
   bind(root) {
     const F = S.mesF;
     root.addEventListener('click', e => {
-      const y = e.target.closest('[data-year]'); if (y) { F.month = (+F.month.slice(0, 4) + +y.dataset.year) + F.month.slice(4); render(); return; }
-      const mb = e.target.closest('[data-month]'); if (mb) { F.month = mb.dataset.month; render(); return; }
       const a = e.target.closest('#msAct [data-act]'); if (a) { F.act = a.dataset.act; render(); return; }
       const so = e.target.closest('[data-sort]'); if (so) { const k = so.dataset.sort; if (F.sort === k) F.dir *= -1; else { F.sort = k; F.dir = -1; } render(); return; }
       const row = e.target.closest('tr[data-id]'); if (row) openRecord(row.dataset.kind, row.dataset.id);
@@ -1464,23 +1763,19 @@ VIEWS.mes = {
   },
   update(root, d) {
     const F = S.mesF;
-    const year = F.month.slice(0, 4);
-    $('#msYear', root).textContent = year;
     $('#msTitle', root).textContent = monthName(F.month);
-    $('#msMonths', root).innerHTML = MONTHS.map((n, i) => {
-      const k = `${year}-${pad2(i + 1)}`;
-      const t = d.months.get(k);
-      return `<button type="button" data-month="${k}" aria-pressed="${k === F.month}" class="${t ? '' : 'empty-m'}">${MONTHS_S[i]}<small>${t ? esc(axisEur(t.benef)) : '—'}</small></button>`;
-    }).join('');
+    const ante = [...d.months.keys()].filter(k => k < F.month).sort().pop();
     const t = d.months.get(F.month) || C.emptyTotals();
+    const va = ante ? t.benef - d.months.get(ante).benef : 0;
+    $('#msVs', root).innerHTML = !t.n ? 'Sin operaciones terminadas este mes.' : !ante ? 'Es tu primer mes con datos.' : `<b class="${va >= 0 ? 'c-g' : 'c-r'}">${va >= 0 ? '▲' : '▼'} ${eur(Math.abs(va))}</b> ${va >= 0 ? 'más' : 'menos'} de beneficio que en ${esc(monthName(ante).toLowerCase())}${F.month === curMonth() ? ', con el mes sin acabar' : ''}.`;
     const buys = d.buys.get(F.month) || { n: 0, importe: 0 };
     const prev = C.forecast(S.rep, r => C.monthOf(r.fecha) === F.month);
     $('#msK', root).innerHTML =
-      kpi({ label: 'Facturación total', value: eur(t.fact), icon: ICON.euro, tone: 'b', sub: `Cobrado ${esc(eur(t.cobrado))}` })
-      + kpi({ label: 'Costes totales', value: eur(t.costes), icon: ICON.cost, tone: 'r' })
-      + kpi({ label: 'Beneficio total', value: eur(t.benef), icon: ICON.trend, tone: 'g', cls: t.benef < 0 ? 'neg' : '' })
-      + kpi({ label: 'Operaciones', value: String(t.n), icon: ICON.box, sub: `${t.repN} reparaciones · ${t.movN} ventas` })
-      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), icon: ICON.wallet, tone: 'o', sub: 'De las operaciones de este mes' });
+      kpi({ label: 'Facturación total', value: eur(t.fact), k: 'azul', sub: `Cobrado ${esc(eur(t.cobrado))}` })
+      + kpi({ label: 'Costes totales', value: eur(t.costes), k: 'rosa', sub: 'Piezas, compras y otros' })
+      + kpi({ label: 'Beneficio total', value: eur(t.benef), k: t.benef < 0 ? 'rojo' : 'verde', sub: 'Facturado menos costes' })
+      + kpi({ label: 'Operaciones', value: String(t.n), sub: `${t.repN} reparaciones · ${t.movN} ventas` })
+      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), k: t.pendiente ? 'naranja' : '', sub: t.pendiente ? 'De las operaciones de este mes' : 'Todo cobrado' });
     $('#msB', root).innerHTML = `
       <div class="panel bk"><h3><i style="background:var(--s-rep)"></i>Reparaciones</h3><dl class="kv">
         <dt>Facturación</dt><dd>${eur(t.repFact)}</dd><dt>Coste de piezas</dt><dd>${eur(t.repPieza)}</dd><dt>Otros costes</dt><dd>${eur(t.repOtros)}</dd>
@@ -1503,20 +1798,49 @@ VIEWS.mes = {
 };
 
 /* ---------- TOTAL GENERAL ---------- */
+// Beneficio acumulado por fecha, con los hitos ya pasados y el siguiente.
+function growthChart(el, pts, total) {
+  const W = Math.max(260, el.clientWidth || 900), small = W < 560, H = el.clientHeight || 280;
+  const pad = { l: small ? 60 : 72, r: 18, t: 22, b: 28 }, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const next = C.nextMilestone(total), hoy = todayISO(), T = f => +new Date(f + 'T12:00:00');
+  const a = T(pts[0].fecha), z = Math.max(T(hoy), T(pts.at(-1).fecha), a + 864e5 * 6);
+  const vals = pts.map(p => p.total), lo = Math.min(0, ...vals), hi = Math.max(next, ...vals) * 1.02;
+  const x = t => pad.l + (t - a) / (z - a) * iw, y = v => pad.t + ih - (v - lo) / (hi - lo) * ih;
+  const line = `M${x(a).toFixed(1)},${y(0).toFixed(1)}L` + pts.map(p => `${x(T(p.fecha)).toFixed(1)},${y(p.total).toFixed(1)}`).join('L') + `L${x(Math.max(T(hoy), T(pts.at(-1).fecha))).toFixed(1)},${y(total).toFixed(1)}`;
+  const fin = x(Math.max(T(hoy), T(pts.at(-1).fecha)));
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(`Beneficio acumulado: ${eur(total)}. Próximo hito: ${eur(next)}.`)}"><defs><linearGradient id="g-hito" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--tab)" stop-opacity=".5"/><stop offset="1" stop-color="var(--tab)" stop-opacity=".04"/></linearGradient></defs><g class="grid"><line class="zero" x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}"/><text x="${pad.l - 8}" y="${y(0) + 4}" text-anchor="end">0 €</text>`;
+  const hitos = []; for (let m = C.nextMilestone(0); m < next; m = C.nextMilestone(m)) hitos.push(m);
+  for (const m of hitos) if (y(0) - y(m) > 18 && y(m) - y(next) > 18) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(m)}" y2="${y(m)}"/><text x="${pad.l - 8}" y="${y(m) + 4}" text-anchor="end">${esc(axisEur(m))}</text>`;
+  s += '</g>';
+  // Los meses, en el eje.
+  const meses = C.monthRange(pts[0].fecha.slice(0, 7), hoy > pts.at(-1).fecha ? hoy.slice(0, 7) : pts.at(-1).fecha.slice(0, 7)), cada = Math.ceil(meses.length * 46 / iw);
+  meses.forEach((k, i) => { const X = x(Math.max(a, T(k + '-01'))); if (i % cada === 0 && X < W - pad.r - 20) s += `<text x="${X}" y="${H - 7}" text-anchor="${i ? 'middle' : 'start'}">${esc(monthShort(k, i === 0 || k.slice(5) === '01'))}</text>`; });
+  s += `<g class="vivo"><path d="${line}L${fin},${y(0)}Z" fill="url(#g-hito)"/><path class="l-now" d="${line}"/></g>`;
+  for (const m of hitos) { const p = pts.find(q => q.total >= m); if (p && y(0) - y(m) > 18) s += `<circle class="m-hito" cx="${x(T(p.fecha))}" cy="${y(p.total)}" r="5"/>`; }
+  s += `<line class="l-meta" x1="${pad.l}" x2="${W - pad.r}" y1="${y(next)}" y2="${y(next)}"/><text class="t-meta" x="${pad.l - 8}" y="${y(next) + 5}" text-anchor="end" style="font-size:13px">${esc(axisEur(next))}</text><circle class="m-pulse" cx="${fin}" cy="${y(total)}" r="6"/><circle class="m-now" cx="${fin}" cy="${y(total)}" r="6"/>`;
+  const n = Math.min(pts.length, small ? 24 : 60), slot = iw / n;
+  for (let i = 0; i < n; i++) s += `<rect class="hit" data-i="${i}" x="${pad.l + slot * i}" y="${pad.t}" width="${slot}" height="${ih}"/>`;
+  el.innerHTML = s + '</svg>';
+  const at = i => { const t = a + (i + .5) / n * (z - a); let q = pts[0]; for (const p of pts) if (T(p.fecha) <= t) q = p; return q; };
+  attachTips(el, el.querySelector('svg'), i => { const q = at(i); return { html: tipHtml(fmtDate(q.fecha), [['Acumulado', eur(q.total)]]), x: x(T(q.fecha)), y: y(q.total) }; });
+}
+
 VIEWS.total = {
+  title: () => 'Total general',
+  cover: d => { const t = C.totals(d.ops); return coverNum(eur(t.benef), 'de beneficio desde el principio', `${t.n} operaci${t.n === 1 ? 'ón' : 'ones'} en ${d.months.size} mes${d.months.size === 1 ? '' : 'es'}`, t.benef); },
+  scene: d => { const tot = C.totals(d.ops).benef, h = C.nextMilestone(tot); return d.ops.length ? `<div class="hito-h"><h2>Cómo ha ido creciendo</h2><p>Próximo hito: <b>${eur(h).replace(',00', '')}</b>. Te faltan <b>${eur(h - tot)}</b>.</p></div><div class="plot" id="cHito"></div>` : '<p class="sc-0">Aquí verás crecer el beneficio desde la primera operación.</p>'; },
   shell: () => `
-    <div class="sec-h"><div><h2>Total general</h2><p>Resultados acumulados de todos los meses y años registrados.</p></div></div>
     <section class="kpis" id="tK1"></section>
     <section class="kpis" id="tK2"></section>
     <div class="charts even">
+      <div class="panel chart"><div class="chart-h"><h3>Tus récords</h3></div><div class="recs" id="tRec"></div></div>
       <div class="panel chart"><div class="chart-h"><h3>Evolución del negocio</h3><span id="tRange"></span></div>${legend(['fact', 'cost', 'ben'])}<div class="plot" id="cEvo"></div></div>
-      <div class="panel chart"><div class="chart-h"><h3>Beneficio acumulado</h3><span>Desde el primer registro</span></div><div class="plot" id="cCum"></div></div>
     </div>
-    <section class="panel"><div class="toolbar"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Desglose anual</h3></div><div class="table-wrap cardify" id="tYears"></div></section>
-    <section class="panel"><div class="toolbar"><div class="row" style="justify-content:space-between"><div class="chart-h"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Desglose mensual</h3><span>Los 12 meses · pulsa uno para verlo en detalle</span></div><div class="yearbar"><button class="icon-btn" type="button" data-tyear="-1" aria-label="Año anterior">${ICON.left}</button><b id="tMYear"></b><button class="icon-btn" type="button" data-tyear="1" aria-label="Año siguiente">${ICON.right}</button></div></div></div><div class="table-wrap cardify" id="tMonths"></div></section>
+    <section class="panel"><div class="toolbar"><h3>Desglose anual</h3></div><div class="table-wrap cardify" id="tYears"></div></section>
+    <section class="panel"><div class="toolbar"><div class="row" style="justify-content:space-between"><div class="chart-h"><h3>Desglose mensual</h3><span>Los 12 meses · pulsa uno para verlo en detalle</span></div><div class="yearbar"><button class="icon-btn" type="button" data-tyear="-1" aria-label="Año anterior">${ICON.left}</button><b id="tMYear"></b><button class="icon-btn" type="button" data-tyear="1" aria-label="Año siguiente">${ICON.right}</button></div></div></div><div class="table-wrap cardify" id="tMonths"></div></section>
     <section class="panel">
       <div class="toolbar">
-        <div class="row" style="justify-content:space-between"><h3 style="font-family:var(--f-display);margin:0;font-size:15px">Todas las operaciones</h3>${actSwitch('tAct', S.totF.act)}</div>
+        <div class="row" style="justify-content:space-between"><h3>Todas las operaciones</h3>${actSwitch('tAct', S.totF.act)}</div>
         <div class="row">
           <div class="search">${ICON.search}<label class="sr" for="tq">Buscar</label><input id="tq" class="field" type="search" placeholder="Buscar cliente, modelo, IMEI o fecha" autocomplete="off" value="${esc(S.totF.q)}"></div>
           <label class="ctl">Año<select id="tYear" class="field"></select></label>
@@ -1534,6 +1858,7 @@ VIEWS.total = {
     root.addEventListener('click', e => {
       const a = e.target.closest('#tAct [data-act]'); if (a) { F.act = a.dataset.act; F.limit = 100; render(); return; }
       const ty = e.target.closest('[data-tyear]'); if (ty) { S.totF.mYear = String(+S.totF.mYear + +ty.dataset.tyear); render(); return; }
+      const rc = e.target.closest('[data-rec]'); if (rc) { openRecord(rc.dataset.rec, rc.dataset.rid); return; }
       const mo = e.target.closest('[data-open-month]'); if (mo) { S.mesF.month = mo.dataset.openMonth; showTab('mes'); return; }
       const so = e.target.closest('#tList [data-sort]'); if (so) { const k = so.dataset.sort; if (F.sort === k) F.dir *= -1; else { F.sort = k; F.dir = -1; } render(); return; }
       if (e.target.closest('[data-more]')) { F.limit += 200; render(); return; }
@@ -1543,17 +1868,20 @@ VIEWS.total = {
   update(root, d) {
     const F = S.totF;
     const t = C.totals(d.ops);
+    // El beneficio total va en la portada; aquí, de dónde sale.
+    const parte = x => t.benef > 0 && x > 0 ? ` · ${Math.round(x / (Math.max(0, t.repBenef) + Math.max(0, t.movBenef)) * 100)} % del beneficio` : '';
     $('#tK1', root).innerHTML =
-      kpi({ label: 'Beneficio acumulado', value: eur(t.benef), icon: ICON.trend, tone: 'g', cls: 'hero' + (t.benef < 0 ? ' neg' : ''), sub: `Reparaciones ${esc(eur(t.repBenef))} · móviles ${esc(eur(t.movBenef))}` })
-      + kpi({ label: 'Facturación acumulada', value: eur(t.fact), icon: ICON.euro, tone: 'b', sub: `Cobrado ${esc(eur(t.cobrado))}` })
-      + kpi({ label: 'Costes acumulados', value: eur(t.costes), icon: ICON.cost, tone: 'r' });
+      kpi({ label: 'Facturación acumulada', value: eur(t.fact), k: 'azul', sub: `Cobrado ${esc(eur(t.cobrado))}` })
+      + kpi({ label: 'Costes acumulados', value: eur(t.costes), k: 'rosa', sub: 'Piezas, compras y otros' })
+      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), k: t.pendiente ? 'naranja' : '', sub: t.pendiente ? `Reparaciones ${esc(eur(t.repPend))} · móviles ${esc(eur(t.movPend))}` : 'Todo cobrado' })
+      + kpi({ label: 'Inventario actual', value: String(d.inv.disponibles + d.inv.reservados), sub: `${esc(eur(d.inv.invertido))} invertidos sin vender` });
     $('#tK2', root).innerHTML =
-      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), icon: ICON.wrench, tone: 'v', sub: `${t.repN} reparaciones en total` })
-      + kpi({ label: 'Beneficio de móviles', value: eur(t.movBenef), icon: ICON.phone, tone: 'y', sub: `${t.movN} móviles vendidos en total` })
-      + kpi({ label: 'Inventario actual', value: String(d.inv.disponibles + d.inv.reservados), icon: ICON.box, tone: 'b', sub: `${esc(eur(d.inv.invertido))} invertidos sin vender` })
-      + kpi({ label: 'Pendiente de cobrar', value: eur(t.pendiente), icon: ICON.wallet, tone: 'o', sub: `Reparaciones ${esc(eur(t.repPend))} · móviles ${esc(eur(t.movPend))}` });
+      kpi({ label: 'Beneficio de reparaciones', value: eur(t.repBenef), k: 'violeta', sub: `${t.repN} reparaciones${parte(t.repBenef)}` })
+      + kpi({ label: 'Beneficio de móviles', value: eur(t.movBenef), k: 'amarillo', sub: `${t.movN} vendidos${parte(t.movBenef)}` });
     const keys = [...d.months.keys()].sort();
-    const months = yearMonths(keys);
+    // Desde el primer mes con datos (al menos seis), sin los meses vacíos de antes ni los que faltan por llegar.
+    const ult = keys.length && keys.at(-1) > curMonth() ? keys.at(-1) : curMonth(), seis = C.lastMonths(ult, 6);
+    const months = keys.length && keys[0] < seis[0] ? C.monthRange(keys[0], ult) : seis;
     const get = k => d.months.get(k) || C.emptyTotals();
     const many = months.length > 12;
     const labels = months.map(k => monthShort(k, many || k.slice(5) === '01' || k === months[0]));
@@ -1561,12 +1889,15 @@ VIEWS.total = {
     $('#tRange', root).textContent = months.length ? `${monthName(months[0])} – ${monthName(months.at(-1))}` : '';
     barChart($('#cEvo', root), { cats: months, labels, tipTitles: titles, series: [
       { ...SER.fact, values: months.map(k => get(k).fact) }, { ...SER.cost, values: months.map(k => get(k).costes) }, { ...SER.ben, values: months.map(k => get(k).benef) }] });
-    // El acumulado llega hasta el mes actual (o el último con datos): los meses futuros no tienen nada que sumar.
-    const lastM = keys.length && keys.at(-1) > curMonth() ? keys.at(-1) : curMonth();
-    const cm = months.filter(k => k <= lastM && (!keys.length || k >= keys[0]));
-    let acc = 0;
-    const cum = cm.map(k => (acc += get(k).benef));
-    lineChart($('#cCum', root), { cats: cm, labels: cm.map(k => monthShort(k, k.slice(5) === '01' || k === cm[0])), tipTitles: cm.map(monthName), values: cum, color: 'var(--s-ben)', label: 'Acumulado', extraTip: i => [['Ese mes', eur(get(cm[i]).benef)]] });
+    if ($('#cHito')) growthChart($('#cHito'), C.growth(d.ops), t.benef);
+    const R = C.records(d.ops, d.months);
+    const rec = (l, o, txt, k, id = '') => `<${id ? 'button type="button"' : 'div'} class="rc-t" style="--k:var(--${k})" ${id}><span>${l}</span><b>${o == null ? '—' : big(eur(o))}</b><small>${txt}</small></${id ? 'button' : 'div'}>`;
+    $('#tRec', root).innerHTML = rec('Mejor mes', R.mes?.benef, R.mes ? esc(monthName(R.mes.mes)) : 'Aún sin datos', 'green', R.mes ? `data-open-month="${R.mes.mes}"` : '')
+      + rec('Mejor día', R.dia?.benef, R.dia ? `${esc(fmtDate(R.dia.fecha))} · ${R.dia.n} operaci${R.dia.n === 1 ? 'ón' : 'ones'}` : 'Aún sin datos', 'green')
+      + rec('Mejor reparación', R.rep?.benef, R.rep ? esc([R.rep.desc || 'Reparación', R.rep.titulo].join(' · ')) : 'Aún sin datos', 'violet', R.rep ? `data-rec="rep" data-rid="${R.rep.id}"` : '')
+      + rec('Mejor venta', R.mov?.benef, R.mov ? esc(R.mov.titulo) : 'Aún sin datos', 'yellow', R.mov ? `data-rec="mov" data-rid="${R.mov.id}"` : '')
+      + rec('Media por reparación', R.nRep ? R.mediaRep : null, `En ${R.nRep} finalizada${R.nRep === 1 ? '' : 's'}`, 'violet')
+      + rec('Media por móvil', R.nMov ? R.mediaMov : null, `En ${R.nMov} vendido${R.nMov === 1 ? '' : 's'}`, 'yellow');
 
     const yrs = [...d.years.keys()].sort().reverse();
     const yRow = (label, x, attr = '') => `<tr ${attr}><td class="c-main"><span class="nm">${label}</span></td>
@@ -1596,14 +1927,14 @@ VIEWS.total = {
 /* ---------- CALENDARIO ---------- */
 // Colores por tipo: orden fijo de la paleta validada (modo oscuro); «Otro» en gris. Cada tipo lleva siempre su nombre al lado.
 const CAL_TIPOS = {
-  pantalla: ['Pantalla', '#3987e5'], bateria: ['Batería', '#d95926'], carga: ['Conector de carga', '#199e70'], camara: ['Cámara', '#c98500'],
-  trasera: ['Tapa / cristal trasero', '#d55181'], placa: ['Placa / mojado', '#008300'], software: ['Software / desbloqueo', '#9085e9'], otro: ['Otro', '#848d98'],
+  pantalla: ['Pantalla', '#4f9bff'], bateria: ['Batería', '#ff8a5c'], carga: ['Conector de carga', '#2ee0b5'], camara: ['Cámara', '#ffdc45'],
+  trasera: ['Tapa / cristal trasero', '#ff8fcb'], placa: ['Placa / mojado', '#8fd43a'], software: ['Software / desbloqueo', '#a78dff'], otro: ['Otro', '#b9b8c4'],
 };
 const CAL_ESTADO = { pendiente: ['Pendiente', 't-o'], en_proceso: ['En proceso', 't-b'], hecha: ['Hecha', 't-g'] };
 // Qué es la anotación. Las antiguas no tienen clase: son reparaciones.
 const CAL_CLASE = { reparacion: ['Reparación', 'wrench'], entrega: ['Entregar móvil', 'phone'], otro: ['Otra cosa', 'note'] };
 const claseOf = t => CAL_CLASE[t.clase] ? t.clase : 'reparacion';
-const colorOf = t => claseOf(t) === 'reparacion' ? tipoOf(t.tipo)[1] : claseOf(t) === 'entrega' ? '#e9ebee' : '#848d98';
+const colorOf = t => claseOf(t) === 'reparacion' ? tipoOf(t.tipo)[1] : claseOf(t) === 'entrega' ? '#f7f6f3' : '#b9b8c4';
 // «Reparación · Guillermo», o lo que haya escrito si no hay cliente.
 const calTitle = t => { const c = claseOf(t); return t.cliente ? `${CAL_CLASE[c][0]} · ${t.cliente}` : (t.tarea || CAL_CLASE[c][0]); };
 const calSub = t => [t.modelo, t.cliente ? t.tarea : '', claseOf(t) === 'reparacion' && t.tipo && t.tipo !== 'otro' ? tipoOf(t.tipo)[0] : ''].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
@@ -1667,7 +1998,41 @@ function entryHtml(t, { date = false } = {}) {
   </div>`;
 }
 
+// Las horas de hoy con cada anotación en su sitio y la hora que es. Tocar una la abre.
+function railHtml() {
+  const hoy = todayISO(), list = S.cal.filter(t => t.fecha === hoy).sort((a, b) => (a.hora_inicio || '99') < (b.hora_inicio || '99') ? -1 : 1);
+  const name = t => t.cliente || t.tarea || t.modelo || CAL_CLASE[claseOf(t)][0];
+  const kind = t => claseOf(t) === 'reparacion' ? (t.tipo && t.tipo !== 'otro' ? tipoOf(t.tipo)[0] : 'Reparación') : claseOf(t) === 'entrega' ? 'Entrega' : '', dev = t => t.cliente && t.modelo || '';
+  const what = t => [kind(t), dev(t)].filter(Boolean).join(' · ');
+  const todo = t => [t.hora_inicio, name(t), what(t)].filter(Boolean).join(' · ');
+  if (!list.length) {
+    const sig = S.cal.filter(t => t.fecha > hoy && t.estado !== 'hecha').sort((a, b) => a.fecha + (a.hora_inicio || '') < b.fecha + (b.hora_inicio || '') ? -1 : 1)[0];
+    return `<div class="sc-0"><p>Hoy no tienes nada anotado.${sig ? ` Lo siguiente es el ${esc(dayLong(sig.fecha).toLowerCase())}${sig.hora_inicio ? ` a las ${esc(sig.hora_inicio)}` : ''}: <b>${esc(name(sig))}</b>.` : ''}</p></div>`;
+  }
+  const timed = list.filter(t => t.hora_inicio), loose = list.filter(t => !t.hora_inicio), MIN = 88;
+  const now = hm(nowHM()), end = t => Math.max(hm(t.hora_inicio) + MIN, t.hora_fin ? hm(t.hora_fin) : 0);
+  let a = 9 * 60, b = 20 * 60;
+  for (const t of timed) { a = Math.min(a, Math.floor(hm(t.hora_inicio) / 60) * 60); b = Math.max(b, Math.ceil(end(t) / 60) * 60); }
+  b = Math.min(b, 25 * 60);
+  const X = m => ((m - a) / (b - a) * 100).toFixed(2), lanes = [];
+  const html = timed.map((t, i) => {
+    const s = hm(t.hora_inicio), e = Math.min(end(t), b);
+    let l = lanes.findIndex(f => f <= s); if (l < 0) l = lanes.push(0) - 1; lanes[l] = e;
+    const st = entryState(t);
+    return `<button type="button" class="rl-e${t.estado === 'hecha' ? ' done' : ''}${st ? ' ' + st : ''}" data-task="${t.id}" style="--c:${colorOf(t)};--x:${X(s)}%;--w:${(X(e) - X(s)).toFixed(2)}%;--l:${l};--i:${i}" title="${esc(todo(t))}"><span class="rl-h">${esc(t.hora_inicio)}</span><b>${esc(name(t))}</b><small>${esc(kind(t) || dev(t))}${kind(t) && dev(t) ? `<span> · ${esc(dev(t))}</span>` : ''}</small></button>`;
+  }).join('');
+  const horas = []; for (let h = a; h <= b; h += 60) horas.push(h);
+  return `<div class="rail" style="--n:${Math.max(1, lanes.length)}"><div class="rl-x" aria-hidden="true">${horas.map(h => `<span style="left:${X(h)}%">${pad2(h / 60 % 24)}</span>`).join('')}</div>
+    <div class="rl-b">${horas.map(h => `<i class="rl-g" style="left:${X(h)}%"></i>`).join('')}${html}${now >= a && now <= b ? `<i class="rl-now" style="left:${X(now)}%"><em>${esc(nowHM())}</em></i>` : ''}</div>
+    ${loose.length ? `<div class="rl-s"><span>Sin hora:</span>${loose.map(t => `<button type="button" class="chip" data-task="${t.id}"><span class="d" style="background:${colorOf(t)}"></span>${esc(name(t))}</button>`).join('')}</div>` : ''}</div>`;
+}
 VIEWS.cal = {
+  title: () => 'Diario',
+  cover: () => {
+    const hoy = todayISO(), n = S.cal.filter(t => t.fecha === hoy && t.estado !== 'hecha').length, late = S.cal.filter(t => t.fecha < hoy && t.estado !== 'hecha').length;
+    return coverNum(String(n), n === 1 ? 'cosa para hoy' : 'cosas para hoy', late ? `${late} sin hacer de días anteriores` : 'Nada atrasado', n);
+  },
+  scene: () => railHtml(),
   shell: () => `
     <div class="sec-h"><div><h2 id="cTitle"></h2><p id="cSub"></p></div>
       <div class="row"><div class="seg-switch big" id="cMode">${[['mes', 'Calendario'], ['diario', 'Día a día']].map(([k, l]) => `<button type="button" data-mode="${k}">${l}</button>`).join('')}</div>
@@ -1775,10 +2140,10 @@ VIEWS.cal = {
     const late = tasks.filter(t => t.estado !== 'hecha' && t.fecha < today).length;
     const entregas = all.filter(t => claseOf(t) === 'entrega').length;
     $('#cK', root).innerHTML =
-      kpi({ label: 'Anotaciones del mes', value: String(tasks.length), icon: ICON.cal, tone: 'b', sub: F.tipo ? esc(tipoOf(F.tipo)[0]) : `${entregas} entrega${entregas === 1 ? '' : 's'} de móvil` })
-      + kpi({ label: 'Pendientes', value: String(tasks.length - done), icon: ICON.clock, tone: 'o', sub: late ? `<span class="c-r">${late} de días pasados</span>` : 'Ninguna atrasada' })
-      + kpi({ label: 'Horas planificadas', value: esc(fmtDur(mins) || '0 h'), icon: ICON.wrench, tone: 'v', sub: 'Suma de las que tienen hora de fin' })
-      + kpi({ label: 'Hechas', value: tasks.length ? Math.round(done / tasks.length * 100) + ' %' : '—', icon: ICON.check, tone: 'g', sub: `<span class="prog"><i style="width:${tasks.length ? done / tasks.length * 100 : 0}%"></i></span>` });
+      kpi({ label: 'Anotaciones del mes', value: String(tasks.length), sub: F.tipo ? esc(tipoOf(F.tipo)[0]) : `${entregas} entrega${entregas === 1 ? '' : 's'} de móvil` })
+      + kpi({ label: 'Pendientes', value: String(tasks.length - done), k: late ? 'rojo' : tasks.length - done ? 'naranja' : '', sub: late ? `${late} de días pasados` : 'Ninguna atrasada' })
+      + kpi({ label: 'Horas planificadas', value: esc(fmtDur(mins) || '0 h'), sub: 'Suma de las que tienen hora de fin' })
+      + kpi({ label: 'Hechas', value: tasks.length ? Math.round(done / tasks.length * 100) + ' %' : '—', k: tasks.length ? 'verde' : '', sub: `<span class="prog"><i style="width:${tasks.length ? done / tasks.length * 100 : 0}%"></i></span>` });
     const reps = all.filter(t => claseOf(t) === 'reparacion');
     const count = k => reps.filter(t => t.tipo === k).length;
     $('#cTipos', root).innerHTML = chipsHtml('tipo', Object.entries(CAL_TIPOS).map(([k, [l, c]]) => [k, l, count(k), c]), F.tipo);
@@ -1969,7 +2334,7 @@ async function downloadBackup({ silent = false } = {}) {
     const go = await confirmBox({ title: 'Sin conexión', body: `<p style="margin:0">No he podido comprobar GitHub ahora. ¿Descargo la copia con los datos de este dispositivo?</p>`, ok: 'Descargar igualmente' });
     if (!go) return false;
   }
-  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t) };
+  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t), ...(S.meta ? { meta: S.meta } : {}) };
   const now = new Date();
   download(`almantec-copia-${stamp()}-${pad2(now.getHours())}${pad2(now.getMinutes())}.json`, JSON.stringify(data, null, 2), 'application/json');
   if (!silent) toast(`Copia descargada: ${S.rep.length} reparaciones, ${S.mov.length} móviles y ${S.cal.length} anotaciones`);
@@ -2006,14 +2371,16 @@ function checkBackup(obj) {
       else cal.push({ id: t.id, ...pick(t, CAL_COLS), clase: CAL_CLASE[t.clase] ? t.clase : 'reparacion', tipo: CAL_TIPOS[t.tipo] ? t.tipo : (t.clase && t.clase !== 'reparacion' ? null : 'otro'), ...(t.creado_en ? { creado_en: t.creado_en } : {}) });
     });
   }
-  return { errs, rep, mov, cal };
+  // La meta es opcional: las copias anteriores a diciembre de 2026 no la traen.
+  const me = obj.meta, meta = me && META_MODOS.includes(me.modo) && num(me.importe) && (me.modo !== 'fija' || Number(me.importe) > 0) ? { modo: me.modo, importe: me.importe == null || me.importe === '' ? null : Number(me.importe) } : null;
+  return { errs, rep, mov, cal, meta };
 }
 const sameRow = (a, b, cols) => cols.every(c => String(a[c] ?? '') === String(b[c] ?? '') || (Number(a[c]) === Number(b[c]) && a[c] != null && b[c] != null));
 
 async function restoreFlow(file) {
   let obj;
   try { obj = JSON.parse(await file.text()); } catch { toast('Ese archivo no se puede leer como copia (JSON).', 'err'); return; }
-  const { errs, rep, mov, cal } = checkBackup(obj);
+  const { errs, rep, mov, cal, meta } = checkBackup(obj);
   if (!rep) { toast(errs[0], 'err'); return; }
   await Sync.tick({ force: true });
   const cmp = (incoming, current, cols) => {
@@ -2067,6 +2434,7 @@ async function restoreFlow(file) {
           current.filter(r => !keep.has(r.id)).forEach(r => Sync.write(COLS[kind], r.id, null));
         }
       }
+      if (meta && (meta.modo !== S.meta?.modo || meta.importe !== S.meta?.importe)) Sync.write(...META_KEY.split('/'), { ...meta, actualizado_en: now });
       rebuild();
       const saved = await Sync.flush(30000);
 
@@ -2091,6 +2459,7 @@ async function restoreFlow(file) {
 function gate(html, wide = false) {
   $('#mainTabs').hidden = true; $('#topActions').hidden = true; $('#offlineBar').hidden = true;
   S.ready = false;
+  document.documentElement.dataset.seccion = 'entrar'; $('#coverTitle').textContent = 'Control del negocio'; $('#coverFig').innerHTML = ''; $('#coverScene').innerHTML = '';
   $('#main').innerHTML = `<div class="gate"><div class="box ${wide ? 'wide' : ''}">${html}</div></div>`;
   renderStatus();
   return $('#main .box');
@@ -2119,6 +2488,16 @@ function bindChrome() {
   });
   $('#btnAddRep').addEventListener('click', () => openRepForm());
   $('#btnAddMov').addEventListener('click', () => openMovForm());
+  $('header.top').addEventListener('click', e => {
+    const hit = k => e.target.closest(`[data-${k}]`)?.dataset[k];
+    let v;
+    if (e.target.closest('[data-meta]')) openMeta();
+    else if ((v = hit('pipe'))) pipeFilter(v);
+    else if ((v = hit('mov'))) openRecord('mov', v);
+    else if ((v = hit('task'))) openRecord('cal', v);
+    else if ((v = hit('month'))) { S.mesF.month = v; render(); }
+    else if ((v = hit('year'))) { S.mesF.month = (+S.mesF.month.slice(0, 4) + +v) + S.mesF.month.slice(4); render(); }
+  });
   $('#syncBadge').addEventListener('click', () => { if (S.ready) openStatus(); });
   const menu = $('#dataMenu'), mb = $('#btnData');
   mb.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; mb.setAttribute('aria-expanded', !menu.hidden); });
