@@ -1157,7 +1157,7 @@ function renderCover(v, d) {
   for (const b of [rep, mov]) { b.classList.toggle('primary', b === main); b.classList.toggle('ghost', b !== main); }
   $('#coverFig').innerHTML = v.cover(d);
 }
-const coverNum = (value, label, sub = '') => `<div class="cf"><b class="cf-n${/€/.test(value) ? ' eur' : ''}">${big(value)}</b><span class="cf-l">${esc(label)}</span>${sub ? `<span class="cf-s">${esc(sub)}</span>` : ''}</div>`;
+const coverNum = (value, label, sub = '') => `<div class="cf"><b class="cf-n${/€/.test(value) ? ' eur' : ''}${/^[-−]/.test(value) ? ' neg' : ''}">${big(value)}</b><span class="cf-l">${esc(label)}</span>${sub ? `<span class="cf-s">${esc(sub)}</span>` : ''}</div>`;
 window.addEventListener('resize', debounce(() => { if (S.ready) render(); }, 200));
 // Cada minuto: los colores del calendario dependen de la hora (hora pasada, día pasado).
 setInterval(() => { if (S.ready && S.tab === 'cal' && !layerStack.length) render(); }, 60000);
@@ -1172,7 +1172,7 @@ function progressText(p) {
   if (!p.objetivo) return 'Pon una meta y verás a dónde tienes que llegar este mes.';
   if (p.lograda) {
     const extra = p.hecho - p.objetivo;
-    return extra ? `Meta conseguida. Llevas <b>${eur(extra)}</b> por encima.` : 'Meta conseguida, justo en el objetivo.';
+    return extra ? `Meta conseguida. Llevas <b class="c-g">${eur(extra)}</b> por encima.` : 'Meta conseguida, justo en el objetivo.';
   }
   const fin = p.modo === 'fija' ? 'para llegar a tu meta' : p.modo === 'mejor' ? `para igualar ${mesL(p.ref)}, tu mejor mes` : `para igualar ${mesL(p.ref)} y seguir creciendo`;
   return `Te faltan <b>${eur(p.falta)}</b> ${fin}.`;
@@ -1182,11 +1182,11 @@ function progressHtml(p, prev) {
   const pct = Math.max(0, Math.round(p.pct * 100));
   const dif = p.ritmo == null ? 0 : p.ritmo - p.objetivo;
   const llegada = p.lograda ? p.cum.findIndex(v => v >= p.objetivo) + 1 : 0;
-  const tile = (l, v, s, extra = '') => `<div class="pt"><span class="pt-l">${l}</span><b class="pt-v">${v}</b><span class="pt-s">${s}</span>${extra}</div>`;
+  const tile = (l, v, s, k = '', extra = '') => `<div class="pt ${k}"><span class="pt-l">${l}</span><b class="pt-v">${v}</b><span class="pt-s">${s}</span>${extra}</div>`;
   return `
     <div class="pg-lead">
       <span class="pg-l">Beneficio del mes</span>
-      <b class="pg-n">${big(eur(p.hecho))}</b>
+      <b class="pg-n${p.hecho < 0 ? ' neg' : ''}">${big(eur(p.hecho))}</b>
       ${p.objetivo ? `<div class="pg-bar" role="img" aria-label="${pct} % de la meta"><span style="width:${Math.min(100, pct)}%"></span></div>` : ''}
       <p class="pg-t">${progressText(p)}</p>
     </div>
@@ -1196,12 +1196,12 @@ function progressHtml(p, prev) {
       <div class="plot" id="cProg"></div>
     </div>
     <div class="pg-tiles">
-      ${tile('Meta del mes', p.objetivo ? big(eur(p.objetivo)) : '—', esc(metaName(p)), `<button type="button" class="pt-b" data-meta>${p.objetivo ? 'Cambiar' : 'Poner meta'}</button>`)}
-      ${p.lograda ? tile('Por encima de la meta', big(eur(p.hecho - p.objetivo)), `Conseguida el día ${llegada}`)
+      ${tile('Meta del mes', p.objetivo ? big(eur(p.objetivo)) : '—', esc(metaName(p)), 't-goal', `<button type="button" class="pt-b" data-meta>${p.objetivo ? 'Cambiar' : 'Poner meta'}</button>`)}
+      ${p.lograda ? tile('Por encima de la meta', big(eur(p.hecho - p.objetivo)), `Conseguida el día ${llegada}`, 't-pace')
         : tile('Cada día hasta fin de mes', p.objetivo ? big(eur(p.porDia)) : '—', p.quedan === 1 ? 'Hoy es el último día' : `Quedan ${p.quedan} días contando hoy`)}
       ${tile('A este ritmo acabas en', p.ritmo != null ? big(eur(p.ritmo)) : p.hecho > 0 ? big(eur(p.hecho)) : '—',
-        p.ritmo == null ? (p.hecho > 0 ? 'Hoy se cierra el mes' : 'Se calcula con el primer beneficio') : !p.objetivo ? 'Con la media de cada día' : dif >= 0 ? `${eur(dif)} por encima de la meta` : `${eur(-dif)} por debajo de la meta`)}
-      ${tile('Por terminar', prev.n ? big(eur(prev.benef)) : '0', prev.n ? `${prev.n} reparaci${prev.n === 1 ? 'ón' : 'ones'} de este mes sin finalizar` : 'Nada a medias este mes')}
+        p.ritmo == null ? (p.hecho > 0 ? 'Hoy se cierra el mes' : 'Se calcula con el primer beneficio') : !p.objetivo ? 'Con la media de cada día' : dif >= 0 ? `${eur(dif)} por encima de la meta` : `${eur(-dif)} por debajo de la meta`, 't-pace')}
+      ${tile('Por terminar', prev.n ? big(eur(prev.benef)) : '0', prev.n ? `${prev.n} reparaci${prev.n === 1 ? 'ón' : 'ones'} de este mes sin finalizar` : 'Nada a medias este mes', prev.n ? 't-pend' : '')}
     </div>`;
 }
 

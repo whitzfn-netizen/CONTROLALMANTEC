@@ -59,7 +59,7 @@ La app avisa con **«Renueva el acceso a GitHub»**. Crea un token nuevo con los
 
 ## Progreso del mes y meta
 
-El **Dashboard** abre con la gráfica del mes: la línea gruesa es el beneficio que llevas día a día, la fina es el mes anterior, la discontinua es la **meta** y la de puntos es dónde acabarías si sigues al mismo ritmo. Debajo pone lo que falta, cuánto hay que ganar cada día hasta fin de mes y lo que hay a medias. Toca un día de la gráfica para ver sus cifras.
+El **Dashboard** abre con la gráfica del mes: la línea verde gruesa es el beneficio que llevas día a día, la gris fina es el mes anterior, la amarilla discontinua es la **meta** y la de puntos verdes es dónde acabarías si sigues al mismo ritmo. Debajo pone lo que falta, cuánto hay que ganar cada día hasta fin de mes y lo que hay a medias. Toca un día de la gráfica para ver sus cifras.
 
 Con **Cambiar** eliges la meta: igualar el mes anterior (cambia sola cada mes), igualar tu mejor mes o una cantidad fija. Se guarda cifrada con el resto de datos, la ven todos los dispositivos y entra en la copia de seguridad.
 
