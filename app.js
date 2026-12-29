@@ -168,7 +168,7 @@ const utf8b64 = str => b64(enc.encode(str));
 const SYNC_CRED = 'almantec-cn.sync', SYNC_CACHE = 'almantec-cn.sync.cache';
 const SYNC_APP = 'almantec-control-sync', SYNC_ITER = 310000, SYNC_TOMB_MS = 180 * 86400000;
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
-const COLS = { rep: 'reparaciones', mov: 'moviles', cal: 'agenda', idea: 'ideas', paso: 'pasos' };
+const COLS = { rep: 'reparaciones', mov: 'moviles', cal: 'agenda', idea: 'ideas', paso: 'pasos', fac: 'facturas' };
 // La meta del mes va como un registro más del archivo cifrado. Las versiones anteriores de la app lo conservan sin tocarlo.
 const META_KEY = 'ajustes/meta', META_MODOS = ['anterior', 'mejor', 'fija'];
 
@@ -576,6 +576,7 @@ function rebuild() {
   cal.sort(calSort);
   S.rep = rep; S.mov = mov; S.cal = cal; S.meta = meta;
   ideas.reune(Sync.docs);
+  fiscal.reune(Sync.docs);
 }
 const onDocsChanged = debounce(() => { rebuild(); if (S.ready) render(); }, 30);
 
@@ -608,7 +609,7 @@ function openStatus() {
       <dl class="kv"><dt>Repositorio</dt><dd>${esc(Sync.cfg.owner)}/${esc(Sync.cfg.repo)} · rama ${esc(Sync.cfg.branch)}</dd>
         <dt>Último guardado desde aquí</dt><dd>${Sync.lastSave ? esc(fmtDateTime(Sync.lastSave.toISOString())) : '—'}</dd>
         <dt>Última comprobación</dt><dd>${Sync.lastPull ? esc(fmtDateTime(Sync.lastPull.toISOString())) : '—'}</dd>
-        <dt>Registros</dt><dd>${S.rep.length} reparaciones · ${S.mov.length} móviles · ${S.cal.length} anotaciones del diario · ${S.idea.length} ideas</dd></dl>
+        <dt>Registros</dt><dd>${S.rep.length} reparaciones · ${S.mov.length} móviles · ${S.cal.length} anotaciones del diario · ${S.idea.length} ideas · ${S.fac.length} facturas</dd></dl>
       <p class="muted" style="margin:0;font-size:12.5px">Los cambios de otros dispositivos aparecen solos en unos 15 segundos con la página abierta.</p>
     </div>
     <div class="modal-f"><button class="btn ghost" type="button" data-c="key">Cambiar la clave</button><button class="btn ghost" type="button" data-c="out">Desconectar este dispositivo</button><button class="btn primary" type="button" data-close>Listo</button></div>`, { cls: 'narrow' });
@@ -1161,6 +1162,7 @@ function render() {
   const avail = d.inv.disponibles + d.inv.reservados;
   const tm = $('#tabMovN'); tm.hidden = !avail; tm.textContent = avail; tm.title = 'Móviles sin vender';
   $('#tabDivN').hidden = !ideas.vivos.size;
+  const av = fiscal.aviso(), tf = $('#tabFisN'); tf.hidden = !av.n; tf.textContent = av.n; tf.classList.toggle('mal', !!av.tarde); tf.title = av.tarde ? 'Modelos de Hacienda pasados de fecha' : 'Modelos que hay que presentar en los próximos 15 días';
   const v = VIEWS[S.tab];
   const main = $('#main');
   // Al entrar en una sección las cifras suben y las gráficas se dibujan. Si se repinta a mitad, sigue por donde iba.
@@ -1208,9 +1210,9 @@ function countUp() {
 function renderCover(v, d) {
   document.documentElement.dataset.seccion = S.tab; // da el color de la sección
   $('#coverTitle').textContent = v.title();
-  const rep = $('#btnAddRep'), mov = $('#btnAddMov'), idea = $('#btnAddIdea'), main = S.tab === 'mov' ? mov : S.tab === 'div' ? idea : rep;
-  for (const b of [rep, mov, idea]) b.classList.toggle('primary', b === main);
-  idea.hidden = main !== idea; mov.hidden = main === idea;
+  const rep = $('#btnAddRep'), mov = $('#btnAddMov'), idea = $('#btnAddIdea'), fac = $('#btnAddFac'), main = S.tab === 'mov' ? mov : S.tab === 'div' ? idea : S.tab === 'fis' ? fac : rep;
+  for (const b of [rep, mov, idea, fac]) b.classList.toggle('primary', b === main);
+  idea.hidden = main !== idea; fac.hidden = main !== fac; mov.hidden = main === idea || main === fac;
   $('#coverFig').innerHTML = v.cover(d);
   const sc = $('#coverScene'), x = $('.shelf', sc)?.scrollLeft || 0;
   sc.innerHTML = v.scene?.(d) || '';
@@ -2341,10 +2343,10 @@ async function downloadBackup({ silent = false } = {}) {
     const go = await confirmBox({ title: 'Sin conexión', body: `<p style="margin:0">No he podido comprobar GitHub ahora. ¿Descargo la copia con los datos de este dispositivo?</p>`, ok: 'Descargar igualmente' });
     if (!go) return false;
   }
-  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t), ...(S.meta ? { meta: S.meta } : {}), diversificacion: ideas.exporta() };
+  const data = { app: BACKUP_APP, version: 1, exportado: new Date().toISOString(), desde_servidor: fresh, reparaciones: S.rep, moviles: S.mov, agenda: S.cal.map(({ _t, ...t }) => t), ...(S.meta ? { meta: S.meta } : {}), diversificacion: ideas.exporta(), hacienda: fiscal.exporta() };
   const now = new Date();
   download(`almantec-copia-${stamp()}-${pad2(now.getHours())}${pad2(now.getMinutes())}.json`, JSON.stringify(data, null, 2), 'application/json');
-  if (!silent) toast(`Copia descargada: ${S.rep.length} reparaciones, ${S.mov.length} móviles, ${S.cal.length} anotaciones y ${S.idea.length} ideas`);
+  if (!silent) toast(`Copia descargada: ${S.rep.length} reparaciones, ${S.mov.length} móviles, ${S.cal.length} anotaciones, ${S.idea.length} ideas y ${S.fac.length} facturas`);
   return true;
 }
 const pick = (o, cols) => { const r = {}; for (const c of cols) if (c in o) r[c] = o[c] === '' ? null : o[c]; return r; };
@@ -2380,16 +2382,17 @@ function checkBackup(obj) {
   }
   // La meta es opcional: las copias anteriores a diciembre de 2026 no la traen.
   const me = obj.meta, meta = me && META_MODOS.includes(me.modo) && num(me.importe) && (me.modo !== 'fija' || Number(me.importe) > 0) ? { modo: me.modo, importe: me.importe == null || me.importe === '' ? null : Number(me.importe) } : null;
-  // Diversificación llega en las copias desde enero de 2027: null = la copia es anterior y no se toca lo que haya.
+  // Diversificación y Hacienda llegan en las copias desde enero de 2027: null = la copia es anterior y no se toca lo que haya.
   const div = ideas.revisa(obj.diversificacion, errs);
-  return { errs, rep, mov, cal, meta, div };
+  const fis = fiscal.revisa(obj.hacienda, errs);
+  return { errs, rep, mov, cal, meta, div, fis };
 }
 const sameRow = (a, b, cols) => cols.every(c => String(a[c] ?? '') === String(b[c] ?? '') || (Number(a[c]) === Number(b[c]) && a[c] != null && b[c] != null));
 
 async function restoreFlow(file) {
   let obj;
   try { obj = JSON.parse(await file.text()); } catch { toast('Ese archivo no se puede leer como copia (JSON).', 'err'); return; }
-  const { errs, rep, mov, cal, meta, div } = checkBackup(obj);
+  const { errs, rep, mov, cal, meta, div, fis } = checkBackup(obj);
   if (!rep) { toast(errs[0], 'err'); return; }
   await Sync.tick({ force: true });
   const cmp = (incoming, current, cols) => {
@@ -2399,18 +2402,19 @@ async function restoreFlow(file) {
     const ids = new Set(incoming.map(r => r.id));
     return { nuevos, cambian, iguales, sobran: current.filter(r => !ids.has(r.id)).length };
   };
-  const cr = cmp(rep, S.rep, REP_COLS), cm = cmp(mov, S.mov, MOV_COLS), cc = cal ? cmp(cal, S.cal, CAL_COLS) : null, cd = div ? ideas.compara(div) : null;
+  const cr = cmp(rep, S.rep, REP_COLS), cm = cmp(mov, S.mov, MOV_COLS), cc = cal ? cmp(cal, S.cal, CAL_COLS) : null, cd = div ? ideas.compara(div) : null, cf = fis ? fiscal.compara(fis) : null;
   const lista = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l.at(-1) : l[0];
-  const sobran = [`${cr.sobran} reparaciones`, `${cm.sobran} móviles`, ...(cc ? [`${cc.sobran} anotaciones`] : []), ...(cd ? [`${cd.sobranIdeas} ideas`] : [])];
+  const sobran = [`${cr.sobran} reparaciones`, `${cm.sobran} móviles`, ...(cc ? [`${cc.sobran} anotaciones`] : []), ...(cd ? [`${cd.sobranIdeas} ideas`] : []), ...(cf ? [`${cf.sobranFacturas} facturas`] : [])];
   const m = openLayer(`
     <div class="modal-h"><h2>Restaurar copia de seguridad</h2><button class="icon-btn sm" data-close aria-label="Cerrar">${ICON.x}</button></div>
     <div class="modal-b">
-      <p style="margin:0">Copia del <b>${esc(fmtDateTime(obj.exportado))}</b>${obj.por ? ` hecha por ${esc(obj.por)}` : ''}: ${lista([`<b>${rep.length}</b> reparaciones`, `<b>${mov.length}</b> móviles`, ...(cal ? [`<b>${cal.length}</b> anotaciones del diario`] : []), ...(cd ? [`<b>${cd.ideas}</b> ideas de Diversificación`] : [])])}.</p>
+      <p style="margin:0">Copia del <b>${esc(fmtDateTime(obj.exportado))}</b>${obj.por ? ` hecha por ${esc(obj.por)}` : ''}: ${lista([`<b>${rep.length}</b> reparaciones`, `<b>${mov.length}</b> móviles`, ...(cal ? [`<b>${cal.length}</b> anotaciones del diario`] : []), ...(cd ? [`<b>${cd.ideas}</b> ideas de Diversificación`] : []), ...(cf ? [`<b>${cf.facturas}</b> facturas`] : [])])}.</p>
       ${errs.length ? `<div class="alert o">${ICON.info}<div><p>${errs.length} registro${errs.length === 1 ? '' : 's'} no se pueden importar y se saltarán:</p><ul>${errs.slice(0, 6).map(e => `<li>${esc(e)}</li>`).join('')}${errs.length > 6 ? `<li>y ${errs.length - 6} más</li>` : ''}</ul></div></div>` : ''}
       <dl class="kv"><dt>Reparaciones nuevas</dt><dd>${cr.nuevos}</dd><dt>Reparaciones que cambian</dt><dd>${cr.cambian}</dd><dt>Reparaciones iguales</dt><dd>${cr.iguales}</dd>
       <dt>Móviles nuevos</dt><dd>${cm.nuevos}</dd><dt>Móviles que cambian</dt><dd>${cm.cambian}</dd><dt>Móviles iguales</dt><dd>${cm.iguales}</dd>
       ${cc ? `<dt>Anotaciones nuevas</dt><dd>${cc.nuevos}</dd><dt>Anotaciones que cambian</dt><dd>${cc.cambian}</dd>` : ''}
       ${cd ? `<dt>Ideas nuevas o que cambian</dt><dd>${cd.cambianIdeas}</dd>` : ''}
+      ${cf ? `<dt>Datos de Hacienda nuevos o que cambian</dt><dd>${cf.cambian}</dd>` : ''}
       <dt>En los datos actuales y no en la copia</dt><dd>${sobran.join(' · ')}</dd></dl>
       <div class="fg"><span class="lbl">Cómo restaurar</span>
         <label class="check"><input type="radio" name="mode" value="merge" checked><span><b>Añadir y actualizar</b> (recomendado). Añade lo nuevo y actualiza lo que cambió. No borra nada.</span></label>
@@ -2446,20 +2450,20 @@ async function restoreFlow(file) {
           current.filter(r => !keep.has(r.id)).forEach(r => Sync.write(COLS[kind], r.id, null));
         }
       }
-      if (cd) { cd.nueva.forEach(x => Sync.write(...x)); if (mode === 'replace') cd.sobra.forEach(([c, id]) => Sync.write(c, id, null)); }
+      for (const x of [cd, cf]) if (x) { x.nueva.forEach(y => Sync.write(...y)); if (mode === 'replace') x.sobra.forEach(([c, id]) => Sync.write(c, id, null)); }
       if (meta && (meta.modo !== S.meta?.modo || meta.importe !== S.meta?.importe)) Sync.write(...META_KEY.split('/'), { ...meta, actualizado_en: now });
       rebuild();
       const saved = await Sync.flush(30000);
 
       // Comprobación: todo lo de la copia está ahora en la base de datos.
       const have = new Set([...S.rep, ...S.mov, ...S.cal].map(r => r.id));
-      const missing = [...rep, ...mov, ...(cal || [])].filter(r => !have.has(r.id)).length + (div || []).filter(([c, id]) => !Sync.docs[c + '/' + id] || Sync.docs[c + '/' + id].x).length;
+      const missing = [...rep, ...mov, ...(cal || [])].filter(r => !have.has(r.id)).length + [...(div || []), ...(fis || [])].filter(([c, id]) => !Sync.docs[c + '/' + id] || Sync.docs[c + '/' + id].x).length;
       if (entry) entry.busy = false;
       closeLayer();
       render();
       if (missing) toast(`Restaurado, pero faltan ${missing} registros. Vuelve a intentarlo.`, 'err');
       else if (!saved) toast('Copia restaurada en este dispositivo. Sin conexión con GitHub: se subirá sola al volver la conexión.', 'warn', 8000);
-      else toast(`Copia restaurada, comprobada y subida a GitHub: ${lista([`${rep.length} reparaciones`, `${mov.length} móviles`, ...(cal ? [`${cal.length} anotaciones`] : []), ...(cd ? [`${cd.ideas} ideas`] : [])])}`);
+      else toast(`Copia restaurada, comprobada y subida a GitHub: ${lista([`${rep.length} reparaciones`, `${mov.length} móviles`, ...(cal ? [`${cal.length} anotaciones`] : []), ...(cd ? [`${cd.ideas} ideas`] : []), ...(cf ? [`${cf.facturas} facturas`] : [])])}`);
     } catch (e) {
       if (entry) entry.busy = false;
       btn.disabled = false; btn.textContent = 'Restaurar';
@@ -2502,6 +2506,7 @@ function bindChrome() {
   $('#btnAddRep').addEventListener('click', () => openRepForm());
   $('#btnAddMov').addEventListener('click', () => openMovForm());
   $('#btnAddIdea').addEventListener('click', () => ideas.nueva());
+  $('#btnAddFac').addEventListener('click', () => fiscal.nueva());
   $('header.top').addEventListener('click', e => {
     const hit = k => e.target.closest(`[data-${k}]`)?.dataset[k];
     let v;
@@ -2533,6 +2538,11 @@ function bindChrome() {
 const ideas = window.Ideas({ S, Sync, CFG, $, $$, esc, ICON, toast, openLayer, closeLayer, confirmBox, coverNum, render, rebuild, uuid, todayISO, fmtDate, fmtDateTime,
   textField, moneyField, segHtml, parseMoney, fgErr, formMeta, submitForm, savedToast, openCalForm, validDate, eurN });
 VIEWS.div = ideas.view;
+
+/* ---------- Fiscal y Hacienda (fiscal.js e impuestos.js) ---------- */
+const fiscal = window.Fiscal({ S, Sync, $, $$, esc, ICON, toast, openLayer, closeLayer, confirmBox, coverNum, render, rebuild, uuid, todayISO, fmtDate, textField, moneyField, segHtml, parseMoney,
+  fgErr, formMeta, submitForm, savedToast, openCalForm, validDate, eur, csvNum, saveCsv, download, showTab, derived, big, emptyBox, stamp });
+VIEWS.fis = fiscal.view;
 
 /* ---------- Arranque ---------- */
 async function boot() {
